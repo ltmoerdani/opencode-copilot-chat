@@ -1,6 +1,6 @@
 # 🧠 OPENCODE COPILOT CHAT DEVLOG
 
-**Branch:** `main` | **Updated:** 2026-12-01 Asia/Jakarta | **Current Phase:** `0.8.2` released; uncommitted work adds a lone-surrogate guard on the outbound JSON payload (chat 400 "lone leading surrogate in hex escape") plus a per-target tool-schema dialect for the Gemini `Schema` proto and a schema-driven `skill`-selector guard. Unit suite 700/700, compile clean, lint 7/7.
+**Branch:** `main` | **Updated:** 2026-12-01 Asia/Jakarta | **Current Phase:** `0.8.3` released — two bug-fix PRs: a lone-surrogate guard on the outbound JSON payload (PR #290) and a per-target tool-schema dialect for the Gemini `Schema` proto plus schema-driven `skill`-selector pruning (PR #291). Unit suite 700/700, compile clean, lint 7/7.
 
 ---
 
@@ -16,7 +16,7 @@
 
 **Verification:** `npm run compile` clean; `npm test` **679/679** (was 656); `npm run lint` **7/7**. New `src/test/google-tool-schema.test.ts` (10 cases) reads the real `body.tools[0].functionDeclarations[0].parameters` — no earlier test inspected `body.tools` at all. Red→green proven by stashing `src/request/schema.ts` + `src/request/google.ts`: the suite fails 7/10 and passes 10/10 when restored. `retry.test.ts` +4 cases, `toolCallAccumulator.test.ts` +9 cases.
 
-**Docs:** `docs/issues/131-20261201-gemini-tool-schema-unknown-name-400.md`; `ARCHITECTURE-MAP.md` request-builders row updated. CHANGELOG entry deferred to release (repo convention: entries are cut per release). Live confirmation on `gemini-4-carbon` needs the reporter's key + a rebuilt VSIX.
+**Docs:** `docs/issues/131-20261201-gemini-tool-schema-unknown-name-400.md`; `ARCHITECTURE-MAP.md` request-builders row updated. CHANGELOG entry shipped in `[0.8.3]`. Live confirmation on `gemini-4-carbon` needs the reporter's key + a rebuilt VSIX.
 
 **Follow-up pass (same day, same branch):** the keyword pruner was already complete, but four value SHAPES could still trip the typed proto. Verified against the official SDK (`googleapis/js-genai` `_transformers.ts` `flattenTypeArrayToAnyOf`, `python-genai` `Optional[T] → nullable`): union `type` arrays are flattened to `type` + `nullable`/`anyOf` (null-only → `nullable` with no `type`), a `{type:"null"}` anyOf branch collapses into `nullable` on the parent, a legacy tuple `items: [A, B]` keeps only the first schema, and a typed-less structural node infers `object`/`array`/`string` from `properties`/`items`/string-`enum` (`type` is REQUIRED and `TYPE_UNSPECIFIED` is "should not be used"). `nullable` joined the Google leaf set. Verification: `npm test` **685/685**, `npm run lint` **7/7**, red→green by stashing `schema.ts` — the six new cases fail 6/6 on the old code.
 
@@ -36,7 +36,7 @@
 
 **Verification:** `npm run compile` clean; `npm test` **656/656**; `npm run lint` **7/7**. New tests inspect the actual `init.body` passed to `fetch` (previously untested), plus unit coverage for the helpers, the tool-name truncation boundary, and the completion suffix window.
 
-**Docs:** `docs/issues/130-20261201-lone-surrogate-payload-400.md`. CHANGELOG entry deferred to release (repo convention: entries are cut per release). Live confirmation on the reporter's model needs a rebuild + window reload.
+**Docs:** `docs/issues/130-20261201-lone-surrogate-payload-400.md`. CHANGELOG entry shipped in `[0.8.3]`. Live confirmation on the reporter's model needs a rebuild + window reload.
 
 ---
 

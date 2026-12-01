@@ -44,7 +44,7 @@ Total `src/` ≈ **16,310 lines** across ~109 files (excl. tests). Grouped by do
 | **Request builders**        | `src/request/` — `anthropic.ts` (233), `google.ts` (176), `types.ts` (117), `schema.ts` (163), `openai.ts` (185), `headers.ts` (110), `builders.ts` (17), `shared.ts` (41)                                                                                                                                                                                                                                                                                                                                                                                                             | ~883   | Per-endpoint request-body builders + shared header builders + depth-capped tool-schema sanitizer (`MAX_TOOL_SCHEMA_DEPTH`) with a per-target dialect (`"generic"` = OpenAI/Responses/Anthropic, `"google"` = prune keywords the Gemini `Schema` proto does not declare; issue #131) (`x-opencode-session` / `x-opencode-request`)                                                                                                                                                                                                                                | `builders.ts` is the public barrel                                                                                                                                                         |
 | **Commands**                | `src/commands/` — `agentsWindow.ts` (130), `consoleSignIn.ts` (60), `diagnostics.ts` (41), `providers.ts` (72), `thinkingPicker.ts` (31)                                                                                                                                                                                                                                                                                                                                                                                                                                               | ~274   | Command handlers: diagnostics, agents-window BYOK bridge, provider enable/disable (state-aware toggle, base-vendor resolved — issue #228), thinking picker                                                                                                                                                                                                                                                                                                                                                                                                       | Thin — delegates to provider/usage modules                                                                                                                                                 |
 | **Autocomplete**            | `src/autocomplete/` — `index.ts` (157), `engine.ts` (149), `provider.ts` (127), `context.ts` (92), `usage.ts` (88), `throttle.ts` (79), `prompt.ts` (60), `types.ts` (32)                                                                                                                                                                                                                                                                                                                                                                                                              | ~775   | Inline code suggestions (opt-in) — FIM emulation over chat-completions, debounce/throttle, usage counters                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Separate subsystem; not wired into Go cost tracker yet                                                                                                                                     |
-| **Extension entry**         | `src/extension.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | 415    | Thin `activate()`/`deactivate()` — wiring only (command registration, provider registration, status bar init)                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Target <300 lines; keep wiring-only                                                                                                                                                        |
+| **Extension entry**         | `src/extension.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | 439    | Thin `activate()`/`deactivate()` — wiring only (command registration, provider registration, status bar init)                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Target <300 lines; keep wiring-only                                                                                                                                                        |
 | **Root utilities**          | `src/config.ts` (278), `contextWindowHook.ts` (485), `contextWindowHookBridge.ts` (122), `errors.ts` (345), `retry.ts` (463), `utils.ts` (280), `responsesRequest.ts` (271), `toolCallAccumulator.ts` (405), `imageNormalizer.ts` (118), `visionProxyCache.ts` (79), `runtimeDiagnostics.ts` (57), `chatParts.ts` (55), `reasoningHistory.ts` (43), `tokenEstimate.ts` (39), `toolLoopGuard.ts` (46), `providerTypes.ts` (23), `openCodeAuth.ts` (20), `openCodeConsoleCredential.ts` (70), `providerEnablement.ts` (18), `apiKeyResolution.ts` (8), `thinking.ts` (30, legacy barrel) | ~2,544 | Cross-cutting utilities (plus the two proposed-API `.d.ts` module augmentations ≈ 231 LoC — `chatProvider` v6 + `languageModelThinkingPart` v1). `toolLoopGuard.ts` is a pure circuit breaker: Beam tool-call turns and Muse repeated-answer turns. `openCodeConsoleCredential.ts` reads the CLI's Go key read-only for the opt-in sign-in command. `utils.ts` owns the outbound-JSON safety layer: `sliceCodePointSafe` / `replaceLoneSurrogates` / `stringifyJsonPayload` (lone surrogates become U+FFFD before the wire).                                     | `config.ts` must stay **dependency-free**                                                                                                                                                  |
 
 ---
@@ -263,7 +263,7 @@ flowchart LR
     A --> E[sync server usage once (TTL-guarded)]
     A --> F[new OpenCodeProvider for GO + ZEN]
     A --> G[register languageModelChatProviders<br/>gated by opencodego.enabled / opencodezen.enabled]
-    A --> H[register 16 commands]
+    A --> H[register 19 commands]
     A --> I[optional agent-host providers + BYOK bridge]
     A --> J[config-change listener]
     A --> K[startUsageRefreshLoop]
@@ -417,33 +417,62 @@ Reuse these before writing new logic (all under `src/` root unless noted):
 
 ## 8. Tests, Tooling & CI
 
-### Unit tests (`src/test/` — 40 files, 532 cases)
+### Unit tests (`src/test/` — 50 files, 700 cases)
 
-Pure/domain modules get co-located tests. **Harness:** Node's built-in `node --test` runner via `scripts/run-unit-tests.ts`, which collects the compiled `out/test/*.test.js` files; tests import from compiled `out/` modules with explicit `.js` extensions (Node16/ESM-style) and use `node:test` + `node:assert/strict`. Tests never need a live model — they cover the deterministic parts (message conversion, chunk parsing, token estimation, routing). Per-file case counts (532 total, audited 2026-10-13):
+Pure/domain modules get co-located tests. **Harness:** Node's built-in `node --test` runner via `scripts/run-unit-tests.ts`, which collects the compiled `out/test/*.test.js` files; tests import from compiled `out/` modules with explicit `.js` extensions (Node16/ESM-style) and use `node:test` + `node:assert/strict`. Tests never need a live model — they cover the deterministic parts (message conversion, chunk parsing, token estimation, routing). Per-file case counts (700 total, measured 2026-12-01 with `npm test`; each file re-run in isolation with `node --test`, sums to 700):
 
-| Test file                              | Cases |     | Test file                       | Cases |
-| -------------------------------------- | ----- | --- | ------------------------------- | ----- |
-| `thinking.test.ts`                     | 88    |     | `goUsageTrackerWindows.test.ts` | 17    |
-| `retry.test.ts`                        | 37    |     | `responsesRequest.test.ts`      | 18    |
-| `goUsageTracker.test.ts`               | 35    |     | `registry.test.ts`              | 16    |
-| `metadata.test.ts`                     | 28    |     | `routing.test.ts`               | 18    |
-| `utils.test.ts`                        | 22    |     | `messages.test.ts`              | 19    |
-| `autocomplete.test.ts`                 | 21    |     | `extractors.test.ts`            | 19    |
-| `toolCallAccumulator.test.ts`          | 21    |     | `config.test.ts`                | 16    |
-| `visionProxy.test.ts`                  | 17    |     | `thinkTags.test.ts`             | 13    |
-| `goUsageSync.test.ts`                  | 10    |     | `openai-request.test.ts`        | 17    |
-| `sse.test.ts`                          | 9     |     | `reasoningHistory.test.ts`      | 9     |
-| `modelList401Hint.test.ts`             | 10    |     |                                 |       |
-| `autocompleteUsage.test.ts`            | 9     |     | `deprecatedFilter.test.ts`      | 8     |
-| `schema.test.ts`                       | 10    |     | `modelLimits.test.ts`           | 5     |
-| `issue244-followup-regression.test.ts` | 6     |     | `errors.test.ts`                | 7     |
-| `imageNormalizer.test.ts`              | 5     |     | `session-header.test.ts`        | 4     |
-| `issue216-217-regression.test.ts`      | 4     |     | `providerEnablement.test.ts`    | 3     |
-| `deferredToolImages.test.ts`           | 3     |     | `modelCapabilities.test.ts`     | 3     |
-| `modelNames.test.ts`                   | 3     |     | `apiKeyResolution.test.ts`      | 3     |
-| `chatParts.test.ts`                    | 3     |     | `engine.test.ts`                | 3     |
-| `tokenEstimate.test.ts`                | 2     |     | `usageProfile.test.ts`          | 9     |
-| `headers.test.ts`                      | 2     |     | `agentProvider.test.ts`         | 1     |
+| Test file                              | Cases |
+| -------------------------------------- | ----- |
+| `agentProvider.test.ts`                | 1     |
+| `apiKeyResolution.test.ts`             | 3     |
+| `autocomplete.test.ts`                 | 23    |
+| `autocompleteUsage.test.ts`            | 9     |
+| `cacheMonitor.test.ts`                 | 20    |
+| `chatParts.test.ts`                    | 3     |
+| `cli2HistoryReader.test.ts`            | 4     |
+| `config.test.ts`                       | 17    |
+| `deferredToolImages.test.ts`           | 3     |
+| `deprecatedFilter.test.ts`             | 8     |
+| `engine.test.ts`                       | 6     |
+| `errors.test.ts`                       | 10    |
+| `extractors.test.ts`                   | 27    |
+| `goUsageSync.test.ts`                  | 10    |
+| `goUsageTracker.test.ts`               | 36    |
+| `goUsageTrackerWindows.test.ts`        | 17    |
+| `google-function-response.test.ts`     | 3     |
+| `google-thought-signature.test.ts`     | 11    |
+| `google-tool-schema.test.ts`           | 16    |
+| `headers.test.ts`                      | 2     |
+| `historyTrim-notice.test.ts`           | 4     |
+| `imageNormalizer.test.ts`              | 5     |
+| `issue216-217-regression.test.ts`      | 4     |
+| `issue244-followup-regression.test.ts` | 6     |
+| `messages.test.ts`                     | 20    |
+| `metadata.test.ts`                     | 32    |
+| `modelCapabilities.test.ts`            | 4     |
+| `modelLimits.test.ts`                  | 5     |
+| `modelList401Hint.test.ts`             | 2     |
+| `modelNames.test.ts`                   | 3     |
+| `openCodeConsoleCredential.test.ts`    | 4     |
+| `openai-request.test.ts`               | 21    |
+| `providerEnablement.test.ts`           | 3     |
+| `reasoningHistory.test.ts`             | 12    |
+| `registry.test.ts`                     | 16    |
+| `responsesRequest.test.ts`             | 18    |
+| `retry.test.ts`                        | 42    |
+| `routing.test.ts`                      | 18    |
+| `schema.test.ts`                       | 10    |
+| `session-header.test.ts`               | 4     |
+| `sse.test.ts`                          | 9     |
+| `thinkTags.test.ts`                    | 13    |
+| `thinking.test.ts`                     | 95    |
+| `tokenEstimate.test.ts`                | 3     |
+| `tokensPerSecond.test.ts`              | 8     |
+| `toolCallAccumulator.test.ts`          | 43    |
+| `toolLoopGuard.test.ts`                | 6     |
+| `usageProfile.test.ts`                 | 9     |
+| `utils.test.ts`                        | 35    |
+| `visionProxy.test.ts`                  | 17    |
 
 ### Scripts (`scripts/`)
 
@@ -478,9 +507,9 @@ On push/PR to `main`/`develop`, Node 20: `npm ci` → `compile` → `lint` (with
 
 ## 9. Version & Contribution Surface
 
-- **Version:** `0.8.2` · **Engine:** `vscode ^1.125.0` · **Entry:** `./out/extension.js`
+- **Version:** `0.8.3` · **Engine:** `vscode ^1.125.0` · **Entry:** `./out/extension.js`
 - **Activation:** `onStartupFinished`, `onLanguageModelChatProvider:opencodego`, `onLanguageModelChatProvider:opencodezen`
-- **Contribution points:** `commands` (17), `configuration` (35+ keys), `languageModelChatProviders` (4 vendors: `opencodego`, `opencodezen`, `opencodego-agent`, `opencodezen-agent`)
+- **Contribution points:** `commands` (19), `configuration` (46 keys), `languageModelChatProviders` (4 vendors: `opencodego`, `opencodezen`, `opencodego-agent`, `opencodezen-agent`)
 - **4 providers:** Go (paid) + Zen (free default) + agent-host variants mirroring each base vendor
 - **Endpoints:** `https://opencode.ai/zen/{go/,}v1/{models,chat/completions,messages,responses}` + `https://opencode.ai/inference/go/v1/models` (Go Gemini route, see `googleModelsUrl`) + `https://opencode.ai/zen/go/v1/usage` (server meters) + `https://models.dev/api.json` (metadata)
 
