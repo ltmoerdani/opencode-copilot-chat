@@ -185,3 +185,62 @@ export class ToolCallAccumulator {
     return this.flush();
   }
 }
+/**
+ * Selector keys the VS Code `skill` tool declares. See
+ * {@link normalizeSkillToolInput}.
+ */
+type ToolSelectorKey = "skill" | "server" | "uri";
+
+/**
+ * Normalize the VS Code `skill` tool's selector arguments before handing them
+ * to the host.
+ *
+ * RULES:
+ * - The tool declares three OPTIONAL string selectors: `skill` alone, or the
+ *   `server` + `uri` pair. Its "exactly one form" contract lives only in
+ *   prose descriptions (`minLength: 1` is written as text, not as a schema
+ *   keyword), so a model that fills every field with `""` produces a payload
+ *   that is schema-legal but semantically invalid.
+ * - VS Code's validator treats the PRESENCE of a key as "selector provided",
+ *   so `{ "skill": "x", "server": "", "uri": "" }` fails with
+ *   `Provide either "skill" or both "server" and "uri", never both selectors`.
+ *   Observed 2026-12-01 with OpenAI-family models via this BYOK bridge.
+ * - Only EMPTY (`""`) selector values are dropped, and only for the `skill`
+ *   tool. Non-empty selectors are never moved, merged or removed, so a
+ *   genuinely mixed call still surfaces the host's real error.
+ *
+ * Returns the SAME object when nothing changed (no needless allocation).
+ */
+export function normalizeSkillToolInput(name: string, input: object): object {
+  if (!/^skill$/i.test(name) || !isRecord(input)) {
+    return input;
+  }
+
+  // RULES: only string selectors participate. A non-string value (e.g. `null`
+  // from a strict-mode model) is left exactly as received so the host raises
+  // its own, more precise error.
+  const selectorKeys = ["skill", "server", "uri"] as const;
+  const values = new Map<ToolSelectorKey, string>();
+  for (const key of selectorKeys) {
+    const value = input[key];
+    if (typeof value === "string") {
+      values.set(key, value);
+    }
+  }
+
+  const hasNonEmpty = [...values.values()].some((value) => value.length > 0);
+  if (!hasNonEmpty) {
+    return input;
+  }
+
+  const emptyKeys = [...values.entries()].filter(([, value]) => value.length === 0).map(([key]) => key);
+  if (emptyKeys.length === 0) {
+    return input;
+  }
+
+  const next: Record<string, unknown> = { ...input };
+  for (const key of emptyKeys) {
+    Reflect.deleteProperty(next, key);
+  }
+  return next;
+}

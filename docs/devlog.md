@@ -1,6 +1,22 @@
 # 🧠 OPENCODE COPILOT CHAT DEVLOG
 
-**Branch:** `main` | **Updated:** 2026-12-01 Asia/Jakarta | **Current Phase:** `0.8.2` released; uncommitted work adds a lone-surrogate guard on the outbound JSON payload (chat 400 "lone leading surrogate in hex escape"). Unit suite 656/656, compile clean, lint 7/7.
+**Branch:** `main` | **Updated:** 2026-12-01 Asia/Jakarta | **Current Phase:** `0.8.2` released; uncommitted work adds a lone-surrogate guard on the outbound JSON payload (chat 400 "lone leading surrogate in hex escape") plus a per-target tool-schema dialect for the Gemini `Schema` proto and a `skill`-selector normalizer. Unit suite 670/670, compile clean, lint 7/7.
+
+---
+
+## ✅ Gemini tool-schema "Unknown name" 400 + skill selector pruning — 2026-12-01
+
+**Scope:** two reports from one Zen session. (a) `gemini-4-carbon` rejected every tool-carrying request with `HTTP 400 — Unknown name "additionalProperties" at 'tools[0].function_declarations[4].parameters.properties[1].value'`. Verdict: NOVEL, latent since `c91c1990` (2026-05-18) — `git show 019bd45^:src/request/schema.ts` already forwarded `additionalProperties`, so this was not the depth-cap regression it first looked like. (b) OpenAI-family models could not call the `skill` tool (`Provide either "skill" or both "server" and "uri", never both selectors`) — upstream model behaviour, previously recorded as "no extension change" in doc 128 and now mitigated.
+
+**Root cause (a):** Gemini's `parameters` is a typed `Schema` proto, not free-form JSON Schema. The single shared sanitizer kept `additionalProperties`, `oneOf`, `allOf` and `const` for the Google wire too, and `src/transports/google.ts` forwards the body verbatim, so Google's proto parser rejected the whole request. `src/retry.ts` had no matching recovery pattern (`Unknown name "X" at '…'` is not Pydantic phrasing), so it hard-failed with no retry.
+
+**Fix (a):** `sanitizeToolSchema(schema, target)` with `ToolSchemaTarget = "generic" | "google"`. The Google target drops `additionalProperties` (whole branch), maps `oneOf` → `anyOf`, drops `allOf` and `const`, and drops non-string `enum` (`Schema.enum` is `repeated string`); `default`, bounds, `pattern`, `format` and `required` stay because the proto declares them. Only `src/request/google.ts:54` passes `"google"`, so OpenAI/Anthropic output is byte-identical. Depth-ceiling truncation routes through the same `emitLeafKeyword()` helper. Defence in depth: `src/retry.ts` gained a recoverable-400 pattern that strips the reported keyword from every tool-schema node (name maps `properties`/`$defs`/`definitions` are skipped so a parameter literally named `additionalProperties` survives) and retries inside the existing 3-attempt budget.
+
+**Fix (b):** `normalizeSkillToolInput(name, input)` in `src/toolCallAccumulator.ts`, applied at all four `LanguageModelToolCallPart` construction sites. Exact-name match on `skill` only, drops empty (`""`) selector values only, returns the same object when nothing changes or when a mixed non-empty call arrives, never touches other tools' empty strings.
+
+**Verification:** `npm run compile` clean; `npm test` **679/679** (was 656); `npm run lint` **7/7**. New `src/test/google-tool-schema.test.ts` (10 cases) reads the real `body.tools[0].functionDeclarations[0].parameters` — no earlier test inspected `body.tools` at all. Red→green proven by stashing `src/request/schema.ts` + `src/request/google.ts`: the suite fails 7/10 and passes 10/10 when restored. `retry.test.ts` +4 cases, `toolCallAccumulator.test.ts` +9 cases.
+
+**Docs:** `docs/issues/131-20261201-gemini-tool-schema-unknown-name-400.md`; `ARCHITECTURE-MAP.md` request-builders row updated. CHANGELOG entry deferred to release (repo convention: entries are cut per release). Live confirmation on `gemini-4-carbon` needs the reporter's key + a rebuilt VSIX.
 
 ---
 

@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { normalizeGoogleFinishReason, normalizeGoogleUsage } from "../core/routing";
-import { parseToolInput } from "../toolCallAccumulator";
+import { normalizeSkillToolInput, parseToolInput } from "../toolCallAccumulator";
 import { isRecord } from "../utils";
 import { thinkingPartConstructor, type RequestUsageSummary } from "./streamParts";
 
@@ -133,7 +133,7 @@ function extractAnthropicParts(data: unknown): vscode.LanguageModelResponsePart[
     if (block.type === "tool_use" && typeof block.name === "string") {
       const id = typeof block.id === "string" ? block.id : `opencodego-tool-${String(Date.now())}`;
       const input = isRecord(block.input) ? block.input : parseToolInput(typeof block.input === "string" ? block.input : "{}");
-      parts.push(new vscode.LanguageModelToolCallPart(id, block.name, input));
+      parts.push(new vscode.LanguageModelToolCallPart(id, block.name, normalizeSkillToolInput(block.name, input)));
     }
   }
 
@@ -167,7 +167,7 @@ function toolCallPartsFromOpenAiMessage(toolCalls: unknown): vscode.LanguageMode
       const id = typeof toolCall.id === "string" ? toolCall.id : `opencodego-tool-${String(Date.now())}-${String(index)}`;
       const name = isRecord(fn) && typeof fn.name === "string" ? fn.name : "";
       const args = isRecord(fn) && typeof fn.arguments === "string" ? fn.arguments : "{}";
-      return name ? new vscode.LanguageModelToolCallPart(id, name, parseToolInput(args)) : undefined;
+      return name ? new vscode.LanguageModelToolCallPart(id, name, normalizeSkillToolInput(name, parseToolInput(args))) : undefined;
     })
     .filter((part): part is vscode.LanguageModelToolCallPart => Boolean(part));
 }

@@ -218,6 +218,84 @@ describe("analyzeHttp400ForRetry — upstream completion cap (#171)", () => {
   });
 });
 
+describe("analyzeHttp400ForRetry — Gemini unknown tool-schema keyword", () => {
+  const geminiBody = () => ({
+    contents: [{ role: "user", parts: [{ text: "hi" }] }],
+    tools: [
+      {
+        functionDeclarations: [
+          {
+            name: "probe",
+            parameters: {
+              type: "object",
+              properties: {
+                name: { type: "string" },
+                options: { type: "object", additionalProperties: { type: "string" } },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  const googleError =
+    'Invalid JSON payload received. Unknown name "additionalProperties" at ' +
+    "'tools[0].function_declarations[0].parameters.properties[1].value': Cannot find field.";
+
+  it("strips the reported keyword from every tool schema", () => {
+    const result = analyzeHttp400ForRetry(googleError, geminiBody());
+
+    assert.ok(result, "should be recoverable");
+    const declarations = (result.body?.tools as Array<{ functionDeclarations: Array<Record<string, unknown>> }>)[0].functionDeclarations;
+    const options = (declarations[0].parameters as { properties: Record<string, Record<string, unknown>> }).properties.options;
+    assert.equal("additionalProperties" in options, false);
+    assert.equal(options.type, "object");
+    assert.match(result.reason, /additionalProperties/i);
+  });
+
+  it("leaves a body that never contained the keyword untouched", () => {
+    const body = { tools: [{ functionDeclarations: [{ name: "probe", parameters: { type: "object" } }] }] };
+    const result = analyzeHttp400ForRetry(googleError, body);
+
+    assert.equal(result, undefined, "patch must be a no-op when nothing changes");
+  });
+
+  it("does not treat an unrelated 400 as a tool-schema error", () => {
+    const result = analyzeHttp400ForRetry('Unknown name "foo" at entries[0]', { model: "test" });
+
+    assert.equal(result, undefined);
+  });
+
+  it("keeps a parameter literally NAMED like the keyword (properties is a name map)", () => {
+    const body = {
+      tools: [
+        {
+          functionDeclarations: [
+            {
+              name: "probe",
+              parameters: {
+                type: "object",
+                properties: {
+                  additionalProperties: { type: "string", description: "a real parameter" },
+                  nested: { type: "object", additionalProperties: { type: "string" } },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const result = analyzeHttp400ForRetry(googleError, body);
+
+    assert.ok(result, "should be recoverable");
+    const parameters = (result.body?.tools as Array<{ functionDeclarations: Array<Record<string, unknown>> }>)[0].functionDeclarations[0]
+      .parameters as { properties: Record<string, Record<string, unknown>> };
+    assert.ok(parameters.properties.additionalProperties, "the parameter name must survive");
+    assert.equal("additionalProperties" in parameters.properties.nested, false);
+  });
+});
+
 describe("isTransientServerError", () => {
   it("flags 502/503/504 as transient", () => {
     assert.equal(isTransientServerError(502, "Bad Gateway"), true);

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseToolInput, ToolCallAccumulator } from "../toolCallAccumulator.js";
+import { normalizeSkillToolInput, parseToolInput, ToolCallAccumulator } from "../toolCallAccumulator.js";
 
 /**
  * Unit tests for the pure tool-call accumulator (issues #93 / #98).
@@ -243,5 +243,52 @@ describe("ToolCallAccumulator — argumentsDone replaces accumulated arguments (
     accumulator.collect([{ index: 0, function: { arguments: "1}" } }]);
     const flushed = accumulator.flush();
     assert.deepEqual(flushed[0].input, { a: 1 });
+  });
+});
+
+describe("normalizeSkillToolInput — empty selector pruning for the skill tool", () => {
+  it("drops empty server/uri when skill is set (the reported failure)", () => {
+    const input = normalizeSkillToolInput("skill", { skill: "html-preview", server: "", uri: "" });
+    assert.deepEqual(input, { skill: "html-preview" });
+  });
+
+  it("drops an empty skill when server+uri are set", () => {
+    const input = normalizeSkillToolInput("skill", { skill: "", server: "mcp-a", uri: "file:///SKILL.md" });
+    assert.deepEqual(input, { server: "mcp-a", uri: "file:///SKILL.md" });
+  });
+
+  it("is case-insensitive on the tool name", () => {
+    const input = normalizeSkillToolInput("Skill", { skill: "html-preview", server: "", uri: "" });
+    assert.deepEqual(input, { skill: "html-preview" });
+  });
+
+  it("returns the same object when every selector is already valid", () => {
+    const input = { skill: "html-preview" };
+    assert.equal(normalizeSkillToolInput("skill", input), input);
+  });
+
+  it("returns the same object when all selectors are empty (nothing to disambiguate)", () => {
+    const input = { skill: "", server: "", uri: "" };
+    assert.equal(normalizeSkillToolInput("skill", input), input);
+  });
+
+  it("never touches non-selector tool input, even with empty strings", () => {
+    const input = { oldString: "", newString: "x", content: "" };
+    assert.equal(normalizeSkillToolInput("str_replace_editor", input), input);
+    assert.equal(normalizeSkillToolInput("write_file", input), input);
+  });
+
+  it("preserves extra keys alongside the surviving selector", () => {
+    const input = normalizeSkillToolInput("skill", { skill: "html-preview", server: "", uri: "", note: "keep" });
+    assert.deepEqual(input, { skill: "html-preview", note: "keep" });
+  });
+
+  it("leaves a genuinely mixed call untouched so the host error survives", () => {
+    const input = { skill: "html-preview", server: "mcp-a", uri: "file:///SKILL.md" };
+    assert.equal(normalizeSkillToolInput("skill", input), input);
+  });
+
+  it("ignores non-object input", () => {
+    assert.equal(normalizeSkillToolInput("skill", null as unknown as object), null);
   });
 });

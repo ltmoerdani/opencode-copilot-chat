@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { createReasoningMarkerPart, createThoughtSignaturePart } from "../chatParts";
 import { MAX_THOUGHT_SIGNATURES } from "../config";
-import { parseToolInput, ToolCallAccumulator, type PendingToolCall } from "../toolCallAccumulator";
+import { normalizeSkillToolInput, parseToolInput, ToolCallAccumulator, type PendingToolCall } from "../toolCallAccumulator";
 import { isRecord } from "../utils";
 import type { ThinkTagFilter } from "./thinkTags";
 import { ReasoningCoalescer } from "./reasoningCoalescer";
@@ -460,7 +460,7 @@ class OpenAiResponseExtractor extends BaseResponseExtractor {
       return new vscode.LanguageModelToolCallPart(
         call.id || `opencodego-tool-${String(Date.now())}-${String(index)}`,
         resolvedName,
-        call.input,
+        normalizeSkillToolInput(resolvedName, call.input),
       );
     });
 
@@ -689,7 +689,7 @@ class AnthropicResponseExtractor extends BaseResponseExtractor {
         new vscode.LanguageModelToolCallPart(
           toolCall.id || `opencodego-tool-${String(Date.now())}-${String(index)}`,
           toolCall.name,
-          parseToolInput(toolCall.arguments),
+          normalizeSkillToolInput(toolCall.name, parseToolInput(toolCall.arguments)),
         ),
     );
 
