@@ -1,4 +1,4 @@
-**Status:** ✅ Solved
+**Status:** ✅ Solved (fixes shipped) — two follow-ups stay open: the `parameters_json_schema` probe (blocked on an expired key) and stringifying numeric `enum` values.
 
 # Gemini Tool-Schema "Unknown Name" 400 and the Skill Selector Failure
 
@@ -193,7 +193,7 @@ catalog discovery is not proof of auth. Only a `POST` reveals it; the script the
 - **Upstream skill schema** — no upstream issue exists yet for the selector contract (`gh search` across
   `microsoft/vscode` and the archived `vscode-copilot-chat` returns zero hits for the error text, `dependentRequired`,
   or a real `minLength`). The durable fix is for VS Code to encode the contract in the schema. A draft issue body
-  is prepared below; it is not posted.
+  is kept at the end of this document and is **not posted** (decision 2026-12-01).
 - **`oneOf` strictness** — mapping `oneOf` to `anyOf` relaxes "exactly one" to "at least one". For Gemini
   arguments this is acceptable (the model is choosing a shape, not validating data), but it is a documented
   semantic relaxation, not a lossless transform.
