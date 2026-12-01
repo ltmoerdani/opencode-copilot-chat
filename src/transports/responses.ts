@@ -17,6 +17,8 @@ export async function streamResponsesApi(options: StreamRequestOptions): Promise
     options.output,
     false,
     options.toolNameMap,
+    options.toolSelectorSpecs,
+    options.onToolSelectorNormalized,
   );
 
   try {
@@ -24,7 +26,8 @@ export async function streamResponsesApi(options: StreamRequestOptions): Promise
       ...options,
       usesDoneSentinel: true,
       extractStreamParts: (data) => extractor.extractStreamParts(normalizeResponsesStreamEvent(data)),
-      extractFullParts: (data) => extractChatCompletionParts(normalizeResponsesFullResponse(data)),
+      extractFullParts: (data) =>
+        extractChatCompletionParts(normalizeResponsesFullResponse(data), (name, input) => extractor.normalizeToolInput(name, input)),
     });
   } finally {
     // Flush accumulated tool calls / reasoning even when the engine throws

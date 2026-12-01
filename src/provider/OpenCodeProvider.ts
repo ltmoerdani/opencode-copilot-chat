@@ -26,6 +26,7 @@ import {
   buildResponsesRequestBody,
 } from "../request/builders";
 import { buildToolNameMap } from "../request/openai";
+import { deriveToolSelectorSpecs } from "../toolCallAccumulator";
 
 import { runtimeDiagnosticsLines } from "../runtimeDiagnostics";
 import { estimateTokenCount } from "../tokenEstimate";
@@ -343,6 +344,20 @@ export class OpenCodeProvider implements vscode.LanguageModelChatProvider<OpenCo
       // in content from rendering as blank code blocks in the chat UI.
       const isToolCallRequest = Array.isArray(requestOptions.tools) && requestOptions.tools.length > 0;
       const forceStripThinkTags = isToolCallRequest || undefined;
+      // Exclusive-selector groups (the `skill` tool's "pick one addressing
+      // form" contract) are derived from the REQUEST's schemas, so a renamed
+      // or restructured selector tool is either covered by its own schema or
+      // left untouched — never guessed by name.
+      const toolSelectorSpecs = deriveToolSelectorSpecs(requestOptions.tools, {
+        onDetected: (toolName, selectorKeys, via) => {
+          outputChannel.appendLine(`[tool-selector] ${toolName}: detected ${selectorKeys.join("|")} via ${via}`);
+        },
+        onUnresolved: (toolName, via) => {
+          outputChannel.appendLine(
+            `[tool-selector] ${toolName}: addressing-form contract found via ${via}, but no non-empty selector evidence — guard is inactive`,
+          );
+        },
+      });
 
       if (routing.endpointKind === "messages") {
         await runStreamAnthropicMessages({
@@ -364,6 +379,10 @@ export class OpenCodeProvider implements vscode.LanguageModelChatProvider<OpenCo
           onTransportSummary,
           stripThinkTags: settings.stripThinkTags,
           forceStripThinkTags,
+          toolSelectorSpecs,
+          onToolSelectorNormalized: (toolName, droppedKeys) => {
+            this.log(`[tool-selector] ${toolName}: dropped empty ${droppedKeys.join(", ")}`);
+          },
         });
         return;
       }
@@ -389,6 +408,10 @@ export class OpenCodeProvider implements vscode.LanguageModelChatProvider<OpenCo
           stripThinkTags: settings.stripThinkTags,
           forceStripThinkTags,
           toolNameMap: buildToolNameMap(requestOptions.tools, rawModelId),
+          toolSelectorSpecs,
+          onToolSelectorNormalized: (toolName, droppedKeys) => {
+            this.log(`[tool-selector] ${toolName}: dropped empty ${droppedKeys.join(", ")}`);
+          },
           onReasoningContent: (toolCallIds, reasoningContent) => {
             this.storeReasoningContent(toolCallIds, reasoningContent);
           },
@@ -417,6 +440,10 @@ export class OpenCodeProvider implements vscode.LanguageModelChatProvider<OpenCo
           onTransportSummary,
           stripThinkTags: settings.stripThinkTags,
           forceStripThinkTags,
+          toolSelectorSpecs,
+          onToolSelectorNormalized: (toolName, droppedKeys) => {
+            this.log(`[tool-selector] ${toolName}: dropped empty ${droppedKeys.join(", ")}`);
+          },
           onReasoningContent: (toolCallIds, reasoningContent) => {
             this.storeReasoningContent(toolCallIds, reasoningContent);
           },
@@ -446,6 +473,10 @@ export class OpenCodeProvider implements vscode.LanguageModelChatProvider<OpenCo
         forceStripThinkTags,
         treatReasoningAsContent: thinkingProviderFor(rawModelId).treatReasoningAsContent(routing.endpointUrl, settings.thinking),
         toolNameMap: buildToolNameMap(requestOptions.tools, rawModelId),
+        toolSelectorSpecs,
+        onToolSelectorNormalized: (toolName, droppedKeys) => {
+          this.log(`[tool-selector] ${toolName}: dropped empty ${droppedKeys.join(", ")}`);
+        },
         onReasoningContent: (toolCallIds, reasoningContent) => {
           this.storeReasoningContent(toolCallIds, reasoningContent);
         },

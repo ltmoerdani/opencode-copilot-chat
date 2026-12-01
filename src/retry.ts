@@ -17,7 +17,7 @@
  *   retried so real bugs surface instead of being masked by retries.
  */
 
-import { compactErrorCode, getErrorMessage, positiveNumber } from "./utils";
+import { compactErrorCode, getErrorMessage, isRecord, positiveNumber } from "./utils";
 import { CONTEXT_RETRY_MIN_SAFETY_TOKENS, CONTEXT_RETRY_SAFETY_RATIO } from "./config";
 
 export { TRANSIENT_5XX_MAX_RETRIES, TRANSIENT_5XX_RETRY_BASE_MS, TRANSIENT_5XX_RETRY_JITTER_MS } from "./config";
@@ -271,7 +271,75 @@ const RECOVERABLE_ERROR_PATTERNS: {
     },
     describe: (match) => `removed field '${match[1]}' (not accepted by this model)`,
   },
+
+  // --- Unknown tool-schema keywords (Gemini proto) ---
+  // "Invalid JSON payload received. Unknown name "additionalProperties" at
+  // 'tools[0].function_declarations[4].parameters.properties[1].value'"
+  //
+  // Gemini's `parameters` is a typed `Schema` proto, so any JSON-Schema keyword
+  // it does not declare fails the whole request. `sanitizeToolSchema(_, "google")`
+  // already prunes the keys verified against the v1beta proto, but the gateway
+  // may run a different proto revision, so the reported key is removed from
+  // every tool schema and the request retried once.
+  {
+    pattern: /unknown name\s*["']([^"']+)["']\s*at\s*['"][^'"]*(?:tools|function_declarations|functionDeclarations)[^'"]*['"]/i,
+    patch: (body, match) => removeToolSchemaKeyword(body, match?.[1] ?? ""),
+    describe: (match) => `removed unsupported tool-schema keyword '${match[1]}'`,
+  },
 ];
+
+/**
+ * Delete `keyword` from every schema node inside a tool-schema tree.
+ *
+ * The schema trees in a request body come from `JSON.parse`, so they are
+ * acyclic and share no nodes; structural sharing is preserved by returning
+ * the original value whenever nothing changed.
+ */
+function removeToolSchemaKeyword(body: Record<string, unknown>, keyword: string): Record<string, unknown> {
+  if (!keyword) return body;
+  const tools = deleteKeywordDeep(body.tools, keyword, false);
+  return tools.changed ? { ...body, tools: tools.value } : body;
+}
+
+/** Objects whose keys are arbitrary NAMES (property names), not schema keywords. */
+const NAME_MAP_KEYS = new Set(["properties", "$defs", "definitions"]);
+
+function deleteKeywordDeep(value: unknown, keyword: string, inNameMap: boolean): { value: unknown; changed: boolean } {
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next: unknown[] = [];
+    for (const entry of value) {
+      const result = deleteKeywordDeep(entry, keyword, false);
+      if (result.changed) {
+        changed = true;
+      }
+      next.push(result.value);
+    }
+    return changed ? { value: next, changed: true } : { value, changed: false };
+  }
+
+  if (!isRecord(value)) {
+    return { value, changed: false };
+  }
+
+  let changed = false;
+  const next: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    // A key inside a name map is a property NAME, so a tool that legitimately
+    // declares a parameter called `additionalProperties` keeps its schema.
+    // Only real schema keywords are candidates for removal.
+    if (!inNameMap && key === keyword) {
+      changed = true;
+      continue;
+    }
+    const result = deleteKeywordDeep(child, keyword, NAME_MAP_KEYS.has(key));
+    if (result.changed) {
+      changed = true;
+    }
+    next[key] = result.value;
+  }
+  return changed ? { value: next, changed: true } : { value, changed: false };
+}
 
 /**
  * Check if an HTTP 400 error is recoverable by patching the request body.

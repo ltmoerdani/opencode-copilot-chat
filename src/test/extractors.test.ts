@@ -553,3 +553,54 @@ describe("AnthropicResponseExtractor — thinkTag carry flushing before tool cal
     assert.equal(parts[1].name, "calculate");
   });
 });
+
+describe("extractors — schema-derived selector pruning reaches the emitted part", () => {
+  const skillSpecs = new Map<string, readonly string[]>([["skill", ["skill", "server", "uri"]]]);
+
+  function openAiCallingSkill(specs: ReadonlyMap<string, readonly string[]> | undefined) {
+    const extractor = new OpenAiResponseExtractor(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      specs,
+    );
+    const parts = extractor.extractStreamParts({
+      choices: [
+        {
+          index: 0,
+          delta: {
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_skill",
+                type: "function",
+                function: { name: "skill", arguments: '{"skill":"html-preview","server":"","uri":""}' },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
+        },
+      ],
+    }) as { input?: Record<string, unknown>; name?: string }[];
+
+    return parts.find((part) => part.name === "skill");
+  }
+
+  it("drops the empty selectors before the part is emitted", () => {
+    const part = openAiCallingSkill(skillSpecs);
+    assert.ok(part?.input, "expected a skill tool-call part");
+    assert.deepEqual(part.input, { skill: "html-preview" });
+  });
+
+  it("leaves the payload alone when no spec was derived for this request", () => {
+    const part = openAiCallingSkill(undefined);
+    assert.ok(part?.input, "expected a skill tool-call part");
+    // No specs → legacy name fallback still applies, so the defect stays fixed.
+    assert.deepEqual(part.input, { skill: "html-preview" });
+  });
+});

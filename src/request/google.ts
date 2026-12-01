@@ -51,7 +51,10 @@ function mapGoogleTools(tools: readonly vscode.LanguageModelChatTool[] | undefin
   return sorted.map((tool) => ({
     name: tool.name,
     description: tool.description,
-    parameters: sanitizeToolSchema(tool.inputSchema),
+    // Target "google": `parameters` is a typed `Schema` proto, so JSON-Schema
+    // keywords it does not declare (additionalProperties, oneOf, allOf, const,
+    // non-string enum) must not be forwarded — see the contract in ./schema.ts.
+    parameters: sanitizeToolSchema(tool.inputSchema, "google"),
   }));
 }
 

@@ -13,6 +13,9 @@ export async function streamAnthropicMessages(options: StreamRequestOptions): Pr
     thinkFilter,
     options.progress,
     options.requestHeaders["x-opencode-request"],
+    options.output,
+    options.toolSelectorSpecs,
+    options.onToolSelectorNormalized,
   );
 
   try {
@@ -20,7 +23,7 @@ export async function streamAnthropicMessages(options: StreamRequestOptions): Pr
       ...options,
       usesDoneSentinel: false,
       extractStreamParts: (data) => extractor.extractStreamParts(data),
-      extractFullParts: extractAnthropicParts,
+      extractFullParts: (data) => extractAnthropicParts(data, (name, input) => extractor.normalizeToolInput(name, input)),
     });
   } finally {
     // Flush accumulated reasoning even when the engine throws (e.g.

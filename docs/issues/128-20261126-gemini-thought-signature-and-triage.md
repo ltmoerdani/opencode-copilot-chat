@@ -53,7 +53,7 @@ No other transport is affected: the field is only read by the Google request bui
 
 - **Haiku 5.5 compaction** — upstream VS Code #336797. Nothing to change here; the extension already advertises the correct 1M window. Recheck when the upstream issue closes.
 - **`globalState` growth** — migrate `opencodego.usageLog.v1.<key>` from `globalState` to `globalStorageUri`, keeping only a small index in `globalState`. Separate change with its own migration/compat plan; deliberately not bundled into this fix.
-- **`gpt-6.2-sol` skill loader** — no extension change. If a raw tool schema from Copilot shows our payload altering `server`/`uri`, reopen with that evidence.
+- **`gpt-6.2-sol` skill loader** — partially addressed: the empty `server`/`uri` strings are still model-generated (not our payload), but since doc 131 a `normalizeSkillToolInput()` guard in `src/toolCallAccumulator.ts` drops empty `skill`/`server`/`uri` values for that tool only. Reopen if a raw tool schema from Copilot shows our payload altering the `input` object.
 
 ## Sources
 

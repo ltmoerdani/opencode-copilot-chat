@@ -31,6 +31,8 @@ export async function streamChatCompletions(options: StreamRequestOptions): Prom
     options.output,
     treatReasoningAsContent,
     options.toolNameMap,
+    options.toolSelectorSpecs,
+    options.onToolSelectorNormalized,
   );
 
   try {
@@ -38,7 +40,7 @@ export async function streamChatCompletions(options: StreamRequestOptions): Prom
       ...options,
       usesDoneSentinel: true,
       extractStreamParts: (data) => extractor.extractStreamParts(data),
-      extractFullParts: extractChatCompletionParts,
+      extractFullParts: (data) => extractChatCompletionParts(data, (name, input) => extractor.normalizeToolInput(name, input)),
     });
   } finally {
     // Flush accumulated tool calls / reasoning even when the engine throws

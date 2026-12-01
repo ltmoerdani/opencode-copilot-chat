@@ -56,6 +56,15 @@ export interface StreamRequestOptions {
    * emitting `LanguageModelToolCallPart`. Only set when truncation applied.
    */
   toolNameMap?: ReadonlyMap<string, string>;
+  /**
+   * Per-tool exclusive selector groups, derived from the request's tool
+   * schemas (`deriveToolSelectorSpecs`). Tools whose empty argument strings
+   * would otherwise be read as "provided" (the VS Code `skill` tool) get only
+   * their empty selector values dropped before the part reaches the host.
+   */
+  toolSelectorSpecs?: ReadonlyMap<string, readonly string[]>;
+  /** Diagnostic sink for selector normalizations (Opt+OpenCode output). */
+  onToolSelectorNormalized?: (toolName: string, droppedKeys: readonly string[]) => void;
 }
 
 export interface TransportRequestSummary {

@@ -1,6 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseToolInput, ToolCallAccumulator } from "../toolCallAccumulator.js";
+import {
+  deriveToolSelectorSpecs,
+  normalizeSkillToolInput,
+  normalizeToolSelectorInput,
+  parseToolInput,
+  ToolCallAccumulator,
+} from "../toolCallAccumulator.js";
 
 /**
  * Unit tests for the pure tool-call accumulator (issues #93 / #98).
@@ -243,5 +249,254 @@ describe("ToolCallAccumulator — argumentsDone replaces accumulated arguments (
     accumulator.collect([{ index: 0, function: { arguments: "1}" } }]);
     const flushed = accumulator.flush();
     assert.deepEqual(flushed[0].input, { a: 1 });
+  });
+});
+
+describe("normalizeSkillToolInput — empty selector pruning for the skill tool", () => {
+  it("drops empty server/uri when skill is set (the reported failure)", () => {
+    const input = normalizeSkillToolInput("skill", { skill: "html-preview", server: "", uri: "" });
+    assert.deepEqual(input, { skill: "html-preview" });
+  });
+
+  it("drops an empty skill when server+uri are set", () => {
+    const input = normalizeSkillToolInput("skill", { skill: "", server: "mcp-a", uri: "file:///SKILL.md" });
+    assert.deepEqual(input, { server: "mcp-a", uri: "file:///SKILL.md" });
+  });
+
+  it("is case-insensitive on the tool name", () => {
+    const input = normalizeSkillToolInput("Skill", { skill: "html-preview", server: "", uri: "" });
+    assert.deepEqual(input, { skill: "html-preview" });
+  });
+
+  it("returns the same object when every selector is already valid", () => {
+    const input = { skill: "html-preview" };
+    assert.equal(normalizeSkillToolInput("skill", input), input);
+  });
+
+  it("returns the same object when all selectors are empty (nothing to disambiguate)", () => {
+    const input = { skill: "", server: "", uri: "" };
+    assert.equal(normalizeSkillToolInput("skill", input), input);
+  });
+
+  it("never touches non-selector tool input, even with empty strings", () => {
+    const input = { oldString: "", newString: "x", content: "" };
+    assert.equal(normalizeSkillToolInput("str_replace_editor", input), input);
+    assert.equal(normalizeSkillToolInput("write_file", input), input);
+  });
+
+  it("preserves extra keys alongside the surviving selector", () => {
+    const input = normalizeSkillToolInput("skill", { skill: "html-preview", server: "", uri: "", note: "keep" });
+    assert.deepEqual(input, { skill: "html-preview", note: "keep" });
+  });
+
+  it("leaves a genuinely mixed call untouched so the host error survives", () => {
+    const input = { skill: "html-preview", server: "mcp-a", uri: "file:///SKILL.md" };
+    assert.equal(normalizeSkillToolInput("skill", input), input);
+  });
+
+  it("ignores non-object input", () => {
+    assert.equal(normalizeSkillToolInput("skill", null as unknown as object), null);
+  });
+});
+
+/** Upstream `skill` schema (verbatim from the microsoft/vscode prompt snapshots). */
+const UPSTREAM_SKILL_SCHEMA = {
+  type: "object",
+  properties: {
+    skill: {
+      type: "string",
+      description: "The unambiguous skill invocation name. Provide this alone, or provide server and uri together.\n\n{minLength: 1}",
+    },
+    server: {
+      type: "string",
+      description: "The host-assigned MCP server identity or name. Requires uri; do not provide skill.\n\n{minLength: 1}",
+    },
+    uri: {
+      type: "string",
+      description: "The exact MCP skill URI, ending in SKILL.md. Requires server; do not provide skill.\n\n{minLength: 1}",
+    },
+  },
+  additionalProperties: false,
+} as const;
+
+const UPSTREAM_SKILL_MARKER = "Use exactly one addressing form: skill with an unambiguous invocation name, or server and uri together";
+
+describe("deriveToolSelectorSpecs — schema-derived, rename-proof", () => {
+  it("derives the trio from the upstream skill schema", () => {
+    const specs = deriveToolSelectorSpecs([{ name: "skill", description: UPSTREAM_SKILL_MARKER, inputSchema: UPSTREAM_SKILL_SCHEMA }]);
+
+    assert.deepEqual(specs.get("skill"), ["skill", "server", "uri"]);
+  });
+
+  it("survives a RENAME because the contract sentence and property evidence decide", () => {
+    const specs = deriveToolSelectorSpecs([
+      {
+        name: "load_skill",
+        description: "Load a skill.\n\n" + UPSTREAM_SKILL_MARKER + ". Never mix these forms.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: "Skill name.\n\n{minLength: 1}" },
+            mcp_server: { type: "string", description: "MCP server.\n\n{minLength: 1}" },
+            skill_uri: { type: "string", description: "Skill URI.\n\n{minLength: 1}" },
+          },
+        },
+      },
+    ]);
+
+    assert.deepEqual(specs.get("load_skill"), ["name", "mcp_server", "skill_uri"]);
+  });
+
+  it("survives an ADDED selector with no code change", () => {
+    const specs = deriveToolSelectorSpecs([
+      {
+        name: "skill",
+        description: UPSTREAM_SKILL_MARKER,
+        inputSchema: {
+          type: "object",
+          properties: {
+            skill: { type: "string", description: "{minLength: 1}" },
+            server: { type: "string", description: "{minLength: 1}" },
+            uri: { type: "string", description: "{minLength: 1}" },
+            plugin: { type: "string", description: "{minLength: 1}" },
+          },
+        },
+      },
+    ]);
+
+    assert.deepEqual(specs.get("skill"), ["skill", "server", "uri", "plugin"]);
+  });
+
+  it("uses a real minLength when the host stops writing it as prose", () => {
+    const specs = deriveToolSelectorSpecs([
+      {
+        name: "skill",
+        description: UPSTREAM_SKILL_MARKER,
+        inputSchema: {
+          type: "object",
+          properties: {
+            skill: { type: "string", minLength: 1 },
+            server: { type: "string", minLength: 1 },
+            uri: { type: "string", minLength: 1 },
+          },
+        },
+      },
+    ]);
+
+    assert.deepEqual(specs.get("skill"), ["skill", "server", "uri"]);
+  });
+
+  it("never includes a required key (dropping it would be data loss)", () => {
+    const specs = deriveToolSelectorSpecs([
+      {
+        name: "skill",
+        description: UPSTREAM_SKILL_MARKER,
+        inputSchema: {
+          type: "object",
+          properties: {
+            skill: { type: "string", description: "{minLength: 1}" },
+            server: { type: "string", description: "{minLength: 1}" },
+            uri: { type: "string", description: "{minLength: 1}" },
+          },
+          required: ["uri"],
+        },
+      },
+    ]);
+
+    assert.deepEqual(specs.get("skill"), ["skill", "server"]);
+  });
+
+  it("ignores non-string and non-non-empty properties", () => {
+    const specs = deriveToolSelectorSpecs([
+      {
+        name: "skill",
+        description: UPSTREAM_SKILL_MARKER,
+        inputSchema: {
+          type: "object",
+          properties: {
+            skill: { type: "string", description: "{minLength: 1}" },
+            server: { type: "string", description: "{minLength: 1}" },
+            uri: { type: "string" },
+            verbose: { type: "boolean", description: "{minLength: 1}" },
+          },
+        },
+      },
+    ]);
+
+    assert.deepEqual(specs.get("skill"), ["skill", "server"]);
+  });
+
+  it("does not treat an unrelated tool as a selector tool", () => {
+    const specs = deriveToolSelectorSpecs([
+      { name: "str_replace_editor", description: "Edit a file.", inputSchema: { type: "object", properties: {} } },
+    ]);
+
+    assert.equal(specs.size, 0);
+  });
+
+  it("falls back to the legacy trio when the schema is missing", () => {
+    const specs = deriveToolSelectorSpecs([{ name: "skill" }]);
+
+    assert.deepEqual(specs.get("skill"), ["skill", "server", "uri"]);
+  });
+
+  it("reports unresolved drift instead of silently disabling the guard", () => {
+    const unresolved: string[] = [];
+    const specs = deriveToolSelectorSpecs(
+      [
+        {
+          name: "skill",
+          description: UPSTREAM_SKILL_MARKER,
+          inputSchema: {
+            type: "object",
+            properties: {
+              skill: { type: "string" },
+              server: { type: "string" },
+              uri: { type: "string" },
+            },
+          },
+        },
+      ],
+      { onUnresolved: (toolName) => unresolved.push(toolName) },
+    );
+
+    assert.equal(specs.size, 0);
+    assert.deepEqual(unresolved, ["skill"]);
+  });
+});
+
+describe("normalizeToolSelectorInput — spec-driven, no name guessing", () => {
+  const renamedSpecs = new Map<string, readonly string[]>([["load_skill", ["name", "mcp_server", "skill_uri"]]]);
+  const skillSpecs = new Map<string, readonly string[]>([["skill", ["skill", "server", "uri"]]]);
+
+  it("prunes the reported payload for a RENAMED selector tool", () => {
+    const input = { name: "html-preview", mcp_server: "", skill_uri: "" };
+    const output = normalizeToolSelectorInput("load_skill", input, renamedSpecs);
+
+    assert.deepEqual(output, { name: "html-preview" });
+  });
+
+  it("does not fall back to the legacy name list when a spec map exists", () => {
+    // A tool called `skill` that the map has no spec for stays untouched: the
+    // request's schemas are the source of truth once they are known.
+    const input = { skill: "html-preview", server: "", uri: "" };
+    const output = normalizeToolSelectorInput("skill", input, new Map());
+
+    assert.equal(output, input);
+  });
+
+  it("reports which keys were dropped", () => {
+    const dropped: string[] = [];
+    const output = normalizeToolSelectorInput("skill", { skill: "x", server: "", uri: "" }, skillSpecs, (_name, keys) => {
+      dropped.push(...keys);
+    });
+
+    assert.deepEqual(output, { skill: "x" });
+    assert.deepEqual(dropped, ["server", "uri"]);
+  });
+
+  it("leaves legitimate empty strings on non-selector tools alone", () => {
+    const input = { oldString: "", newString: "y", content: "" };
+    assert.equal(normalizeToolSelectorInput("write_file", input, skillSpecs), input);
   });
 });

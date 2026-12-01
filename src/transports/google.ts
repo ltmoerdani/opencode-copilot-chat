@@ -15,6 +15,11 @@ export async function streamGoogleGenerateContent(options: StreamRequestOptions)
     thinkFilter,
     options.progress,
     options.requestHeaders["x-opencode-request"],
+    options.output,
+    false,
+    undefined,
+    options.toolSelectorSpecs,
+    options.onToolSelectorNormalized,
   );
 
   try {
@@ -40,7 +45,7 @@ export async function streamGoogleGenerateContent(options: StreamRequestOptions)
         if (signatures) {
           extractor.captureThoughtSignatures(signatures);
         }
-        return extractChatCompletionParts(normalized);
+        return extractChatCompletionParts(normalized, (name, input) => extractor.normalizeToolInput(name, input));
       },
     });
   } finally {
