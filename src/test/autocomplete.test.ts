@@ -79,6 +79,23 @@ describe("autocomplete — buildCompletionWindow", () => {
     assert.equal(w.prefix, "a");
     assert.equal(w.suffix, "");
   });
+
+  it("never splits an emoji at the suffix boundary", () => {
+    /*
+     * The suffix window is a UTF-16 length bound. Cutting between the halves of
+     * a surrogate pair puts invalid text in the request body, which the gateway
+     * rejects with "lone leading surrogate in hex escape".
+     */
+    const doc = "abc😀def";
+    const w = buildCompletionWindow(doc, 3, { suffixChars: 1 });
+    assert.ok(!/\p{Cs}/u.test(w.suffix), `suffix must be well-formed, got: ${JSON.stringify(w.suffix)}`);
+    assert.equal(w.suffix, "", "the half pair is dropped instead of kept");
+  });
+
+  it("keeps a complete emoji inside the suffix window", () => {
+    const w = buildCompletionWindow("abc😀def", 3, { suffixChars: 2 });
+    assert.equal(w.suffix, "😀");
+  });
 });
 
 describe("autocomplete — engine parsing", () => {

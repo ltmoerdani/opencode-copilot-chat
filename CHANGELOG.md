@@ -2,6 +2,12 @@
 
 All notable changes to the **OpenCode Go BYOK Provider** extension are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- **`[Streaming]` Requests no longer fail with HTTP 400 "lone leading surrogate in hex escape".** A lone UTF-16 surrogate anywhere in the transcript — a tool result cut mid-emoji, or a history turn already poisoned on an earlier request — was serialized by `JSON.stringify` as a `\udXXX` escape, which the gateway rejects. Outbound bodies are now serialized through `stringifyJsonPayload`, which replaces unpaired surrogates with U+FFFD and logs `[warn] normalized N lone surrogate code unit(s)` when it fires; well-formed payloads stay byte-identical to plain `JSON.stringify`. The two places that could create such a string locally — tool-name truncation (`src/request/openai.ts`) and the inline-completion suffix window (`src/autocomplete/context.ts`) — now cut on code-point boundaries, and the autocomplete POST path is covered as well. Documented in `docs/issues/130-20261201-lone-surrogate-payload-400.md`.
+
 ## [0.8.2] — 2026-11-26
 
 ### Added

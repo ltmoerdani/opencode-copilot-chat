@@ -14,6 +14,7 @@ import { thinkingProviderFor } from "../thinking";
 import { sanitizeToolSchema } from "./schema";
 import { resolveProjectCacheKey } from "./headers";
 import { messagesHaveImages } from "./shared";
+import { sliceCodePointSafe } from "../utils";
 import type { ResolvedModelMetadata } from "../models/metadata";
 import type { ModelLimits } from "../models/modelLimits";
 import type { ApiMessage, ApiSettings, OpenAiToolDefinition } from "./types";
@@ -145,7 +146,10 @@ export function truncateToolName(name: string): string {
   }
   const hash = simpleHash(name);
   const available = MUSE_MAX_TOOL_NAME - MUSE_HASH_SUFFIX_LEN - 1; // -1 for separator
-  return `${name.slice(0, available)}_${hash}`;
+  // Code-point-safe cut: a plain slice can split an emoji and leave a lone
+  // surrogate, which the gateway rejects as "lone leading surrogate in hex
+  // escape" (the truncated name is echoed back by the model on later turns).
+  return `${sliceCodePointSafe(name, available)}_${hash}`;
 }
 
 /**

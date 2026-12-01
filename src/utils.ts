@@ -121,6 +121,80 @@ export function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// ─── Text safety (outbound JSON) ─────────────────────────────────────────────
+
+/** True for a UTF-16 high surrogate code unit — the first half of a pair. */
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+/**
+ * Truncate `value` to at most `maxLength` UTF-16 code units WITHOUT splitting a
+ * surrogate pair (emoji, CJK extension B, mathematical alphanumerics).
+ *
+ * RULES: a plain `slice(0, maxLength)` that lands between the halves leaves a
+ * lone surrogate behind, and `JSON.stringify` then emits it as a `\udXXX`
+ * escape — which the OpenCode gateway rejects with HTTP 400 "lone leading
+ * surrogate in hex escape". Rolling the cut back one unit keeps the string
+ * valid at the cost of a single code unit.
+ */
+export function sliceCodePointSafe(value: string, maxLength: number): string {
+  if (maxLength <= 0) {
+    return "";
+  }
+  if (value.length <= maxLength) {
+    return value;
+  }
+  const end = isHighSurrogate(value.charCodeAt(maxLength - 1)) ? maxLength - 1 : maxLength;
+  return value.slice(0, end);
+}
+
+/** Lone (unpaired) surrogates; well-formed pairs never match in a `/u` regex. */
+const LONE_SURROGATE = /\p{Cs}/u;
+
+/**
+ * Replace every lone surrogate with U+FFFD so the text stays valid Unicode.
+ *
+ * CONTRACT: well-formed pairs are preserved untouched, and clean input returns
+ * the original string instance with `replaced: 0` so callers can log only the
+ * abnormal case.
+ */
+export function replaceLoneSurrogates(value: string): { text: string; replaced: number } {
+  // Fast path: any string without a lone surrogate is returned by reference.
+  if (!LONE_SURROGATE.test(value)) {
+    return { text: value, replaced: 0 };
+  }
+  let replaced = 0;
+  const text = value.replace(/\p{Cs}/gu, () => {
+    replaced += 1;
+    return "\uFFFD";
+  });
+  return { text, replaced };
+}
+
+/**
+ * `JSON.stringify` for outbound request bodies with lone surrogates normalized.
+ *
+ * CONTRACT: byte-identical to `JSON.stringify(body)` for well-formed input.
+ * Only string *values* are scanned; object keys are left alone because the
+ * gateway rejection is about the payload text, not property names. Used by
+ * every JSON POST so one malformed transcript entry (a tool result or message
+ * that was cut mid-emoji, or a previously poisoned history turn replayed every
+ * request) can never fail the whole request.
+ */
+export function stringifyJsonPayload(body: unknown): { payload: string; replacedSurrogates: number } {
+  let replacedSurrogates = 0;
+  const payload = JSON.stringify(body, (_key, value: unknown) => {
+    if (typeof value !== "string") {
+      return value;
+    }
+    const sanitized = replaceLoneSurrogates(value);
+    replacedSurrogates += sanitized.replaced;
+    return sanitized.text;
+  });
+  return { payload, replacedSurrogates };
+}
+
 // ─── Async helpers ───────────────────────────────────────────────────────────
 
 /** Structural subset of vscode.CancellationToken — keeps this module pure. */
