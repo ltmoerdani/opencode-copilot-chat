@@ -164,16 +164,30 @@ Verification for this pass: `npm test` **685/685**, `npm run lint` **7/7**, and 
 
 ## Open follow-ups
 
-- **`parameters_json_schema`** (field 6) accepts full JSON Schema and Google's own proto comment uses
-  `additionalProperties: false` there. Research verdict: our side is ready (the engine forwards the body verbatim
-  — `src/transports/engine.ts:198/222-229`, no field whitelist), but the **gateway's** proto revision is
-  unproven, and there are two failure modes that would be worse than today:
+- **`parameters_json_schema`** (field 6) — probe script is written and runnable
+  (`tmp/e2e-google-parameters-json-schema.mjs`), but the **live probe is BLOCKED**: on 2026-12-01 every
+  POST returned `401 api_key_expired` ("Create a new API key in OpenCode Console"). A fresh key must be created
+  before the verdict exists. Until then the decision stays open and the pruning remains the shipped behaviour.
+  Own side is ready (the engine forwards the body verbatim — `src/transports/engine.ts:198/222-229`, no field
+  whitelist). Two failure modes would be worse than today, and only the probe can tell them apart:
   (a) the gateway silently DROPS the field → tools arrive schema-less and the model invents arguments;
   (b) the gateway 400s on it → the current unknown-name retry would strip the field WITHOUT restoring
   `parameters`, which is the same schema-less degradation. Three changes would be required before shipping it
-  (`google.ts` emit, a mutex/fallback retry pattern, and tests that read the new field), plus a live probe. Since
-  `parameters` and `parameters_json_schema` are mutually exclusive in the proto, this stays a separate
-  decision, not a patch to this fix.
+  (`google.ts` emit, a mutex/fallback retry pattern, and tests that read the new field). Since `parameters` and
+  `parameters_json_schema` are mutually exclusive in the proto, this stays a separate decision, not a patch.
+
+**Probe results recorded 2026-12-01** (script: `tmp/e2e-google-parameters-json-schema.mjs` — `tmp/` is gitignored, so it is a local tool, not a committed test):
+
+| Step                                                         | Result                                                                                                                                                                |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discovery `GET /models` on three bases                       | **200 with a full catalog on all three** (`/inference/go/v1`, `/zen/v1`, `/zen/go/v1`)                                                                                |
+| Available Gemini ids                                         | `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-3.x-flash`, `gemini-nano-banana-2.1`, plus `gemini-decision-1`/`gemini-embedding-2` on the Go bases |
+| `POST :streamGenerateContent` (control B: `parameters` only) | **401 `api_key_expired`**                                                                                                                                             |
+| Field-6 probe (A) and mutex probe (C)                        | **not sent** — the script treats the control as preflight and stops on 401/403 so a dead key cannot masquerade as a field verdict                                     |
+
+Trap found while probing: **`GET /models` answers 200 with a full catalog even when the key is expired**, so
+catalog discovery is not proof of auth. Only a `POST` reveals it; the script therefore gates on the B control.
+
 - **`'parameters is required'`-style mutex errors** are not in the recoverable-400 table. If the field-6 path is
   ever pursued, that pattern must be added with a _fallback rebuild_ of `parameters` rather than a strip.
 - **Upstream skill schema** — no upstream issue exists yet for the selector contract (`gh search` across
@@ -185,7 +199,10 @@ Verification for this pass: `npm test` **685/685**, `npm run lint` **7/7**, and 
   semantic relaxation, not a lossless transform.
 - **`enum` on numeric types** — the proto allows `enum` on `INTEGER`/`NUMBER` as long as values are STRINGS
   (`{type:INTEGER, enum:["101","201"]}`). We currently drop numeric enums entirely; stringifying them would
-  preserve the constraint. Lossy-but-valid today, so deferred.
+  preserve the constraint. **Deliberately deferred (recorded, not scheduled):** the current behaviour is valid and
+  causes no 400, it would touch a green path for a rare case, and it changes the VALUE the model sees
+  (string `"1"` against an `integer` parameter), which needs live verification. If it is ever picked up, it needs
+  its own probe, not an assumption from the proto.
 
 ## Follow-up pass — making the skill guard structural (2026-12-01, same branch)
 
@@ -227,6 +244,10 @@ Verification for this pass:
   `TS2305: no exported member 'deriveToolSelectorSpecs'` — the tests genuinely depend on the new API.
 
 ## Draft upstream issue — not posted
+
+**STATUS: deliberately NOT posted (2026-12-01).** The user decided to keep the mitigation internal for now; this
+section stays as the ready-to-send text so it can be posted later without re-doing the research. Do not post it
+without an explicit instruction.
 
 **Title:** `skill` tool schema allows three optional selectors with a prose-only "choose one form" contract, so
 conforming models emit `{skill, server:"", uri:""}` and the host rejects the call
