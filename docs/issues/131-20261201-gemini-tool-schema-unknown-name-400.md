@@ -178,9 +178,8 @@ Verification for this pass: `npm test` **685/685**, `npm run lint` **7/7**, and 
   ever pursued, that pattern must be added with a _fallback rebuild_ of `parameters` rather than a strip.
 - **Upstream skill schema** — no upstream issue exists yet for the selector contract (`gh search` across
   `microsoft/vscode` and the archived `vscode-copilot-chat` returns zero hits for the error text, `dependentRequired`,
-  or a real `minLength`). The durable fix is for VS Code to encode the contract in the schema. Our
-  `normalizeSkillToolInput()` depends on the exact tool name and the exact three selector keys, so a rename
-  upstream would silently turn it into a no-op — worth a regression test if the tool ever changes.
+  or a real `minLength`). The durable fix is for VS Code to encode the contract in the schema. A draft issue body
+  is prepared below; it is not posted.
 - **`oneOf` strictness** — mapping `oneOf` to `anyOf` relaxes "exactly one" to "at least one". For Gemini
   arguments this is acceptable (the model is choosing a shape, not validating data), but it is a documented
   semantic relaxation, not a lossless transform.
@@ -188,10 +187,66 @@ Verification for this pass: `npm test` **685/685**, `npm run lint` **7/7**, and 
   (`{type:INTEGER, enum:["101","201"]}`). We currently drop numeric enums entirely; stringifying them would
   preserve the constraint. Lossy-but-valid today, so deferred.
 
+## Follow-up pass — making the skill guard structural (2026-12-01, same branch)
+
+The first version of the guard keyed off `/^skill$/i` plus a hardcoded `skill`/`server`/`uri` trio, so an upstream
+rename or a fourth selector would have turned it into a **silent no-op**. The upstream contract sentence was the
+missing lever: every `skill` tool snapshot in `microsoft/vscode` carries the same text —
+
+> "Use exactly one addressing form: skill with an unambiguous invocation name, or server and uri together with the host-assigned MCP server identity and exact SKILL.md URI. **Never mix these forms.**"
+
+That text, plus per-property non-empty evidence, replaces the hardcoded list:
+
+| Concern                                                  | Before                               | Now                                                                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tool recognition                                         | exact name `skill`                   | description marker (`exactly one addressing form` / `never mix these forms`), name kept only as a legacy fallback                                    |
+| Selector discovery                                       | hardcoded `["skill","server","uri"]` | any STRING property that is **not** `required` and declares non-empty evidence (`minLength ≥ 1` or the prose `{minLength: 1}` / "must not be empty") |
+| Added fourth selector                                    | silently ignored                     | picked up automatically                                                                                                                              |
+| Renamed tool / renamed keys                              | guard dead, no signal                | still works, and logs `[tool-selector] <tool>: detected <keys> via marker`                                                                           |
+| Upstream drops the evidence                              | guard dies silently                  | `onUnresolved` logs `addressing-form contract found … guard is inactive`                                                                             |
+| Required key                                             | n/a                                  | never dropped (the host reports the omission precisely)                                                                                              |
+| Another tool with empty strings (`oldString`, `content`) | untouched                            | untouched                                                                                                                                            |
+
+Placement is now schema-first end to end: `OpenCodeProvider` derives `toolSelectorSpecs` from
+`requestOptions.tools` and passes it on the `StreamRequestOptions` of all four transports; the extractors
+normalize tool-call parts with it, and the non-stream `extractFullParts` path receives the same normalizer as an
+argument, so streaming and full-response paths cannot diverge.
+
+Verification for this pass:
+
+- `npm test` **700/700** (was 685), `npm run lint` **7/7**.
+- 10 new cases in `toolCallAccumulator.test.ts`: rename survival, added-selector survival, real `minLength`,
+  required-key exclusion, non-string and non-non-empty exclusion, unrelated tool, missing-schema fallback,
+  unresolved-drift reporting, pruned payload for a renamed tool, and no legacy fallback once a spec map exists.
+- 2 new cases in `extractors.test.ts` prove the pruning actually reaches the emitted `LanguageModelToolCallPart`.
+- **Red proof (behavioural, against the previous implementation):** a renamed selector tool
+  (`load_skill` + `name`/`mcp_server`/`skill_uri`) came back **untouched**, and a fourth empty selector
+  (`plugin`) survived. Post-fix both produce `{"name":"html-preview"}` while `write_file`'s
+  `oldString: ""` is preserved.
+- Cross-check: compiling the new tests against the previous commit (`git worktree`, `ae62039`) fails with
+  `TS2305: no exported member 'deriveToolSelectorSpecs'` — the tests genuinely depend on the new API.
+
+## Draft upstream issue — not posted
+
+**Title:** `skill` tool schema allows three optional selectors with a prose-only "choose one form" contract, so
+conforming models emit `{skill, server:"", uri:""}` and the host rejects the call
+
+1. `skill` declares three optional string selectors (`skill` alone, or `server` + `uri`), but the exclusivity rule
+   lives only in the description text; no `oneOf` / `dependentRequired` / `minLength` is expressed in the schema.
+2. Models that fill every declared property (observed with OpenAI-family models through a BYOK provider bridge)
+   send `{"skill":"x","server":"","uri":""}`, which is schema-legal.
+3. The host treats key presence as "selector provided" and fails the call with
+   `Provide either "skill" or both "server" and "uri", never both selectors`.
+4. Proposal: encode the contract in the schema (`dependentRequired` for `server` ↔ `uri`, `minLength: 1` on all
+   three) or ignore empty-string selectors host-side, so a schema-conforming payload cannot be rejected.
+5. Repro: any non-Copilot model that emits all optional properties on tool calls; the call is rejected before the
+   skill loads and no retry guidance reaches the model.
+
 ## Sources
 
 - [`google/ai/generativelanguage/v1beta/content.proto` — `message Schema`](https://raw.githubusercontent.com/googleapis/googleapis/master/google/ai/generativelanguage/v1beta/content.proto)
 - [`googleapis/js-genai` `src/_transformers.ts` — `flattenTypeArrayToAnyOf`](https://raw.githubusercontent.com/googleapis/js-genai/main/src/_transformers.ts)
+- [Upstream `skill` tool schema + contract prose (`microsoft/vscode` prompt snapshots)](https://raw.githubusercontent.com/microsoft/vscode/main/src/vs/platform/agentHost/test/node/e2e/providers/__snapshots__/Agent_Host_E2E___Copilot_prompts_gpt-5_6-sol.prompt.md)
 - [ProtoJSON — unknown fields are rejected by default](https://protobuf.dev/programming-guides/json/)
 - [`FunctionDeclaration.parameters_json_schema` (field 6)](https://raw.githubusercontent.com/googleapis/googleapis/master/google/ai/generativelanguage/v1beta/content.proto)
 - [Gemini function calling — parameters as OpenAPI schema subset](https://ai.google.dev/gemini-api/docs/function-calling)

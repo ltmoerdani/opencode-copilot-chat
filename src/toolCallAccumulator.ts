@@ -186,41 +186,173 @@ export class ToolCallAccumulator {
   }
 }
 /**
- * Selector keys the VS Code `skill` tool declares. See
- * {@link normalizeSkillToolInput}.
+ * Selector keys the VS Code `skill` tool declares today. Used only as the
+ * fallback when no schema-derived spec is available. See
+ * {@link normalizeToolSelectorInput}.
  */
-type ToolSelectorKey = "skill" | "server" | "uri";
+const LEGACY_SKILL_SELECTOR_KEYS = ["skill", "server", "uri"] as const;
 
 /**
- * Normalize the VS Code `skill` tool's selector arguments before handing them
- * to the host.
+ * Minimal tool shape needed to derive selector specs. Deliberately not
+ * `vscode.LanguageModelChatTool` so this module stays dependency-free and
+ * unit-testable in plain Node.
+ */
+export interface ToolSchemaSource {
+  name: string;
+  description?: string | undefined;
+  inputSchema?: unknown;
+}
+
+/**
+ * Options accepted by {@link deriveToolSelectorSpecs}. The legacy name check
+ * exists because the pre-2026-12 upstream schema carried NO machine-readable
+ * marker for the selector contract.
+ */
+export interface ToolSelectorSpecOptions {
+  /** Emit a diagnostic line when a tool was recognized as a selector tool. */
+  onDetected?: (toolName: string, selectorKeys: readonly string[], via: "name" | "marker") => void;
+  /**
+   * Emit a diagnostic line when a tool declares the addressing-form contract
+   * but no usable non-empty evidence was found — that is upstream drift, and it
+   * must be visible instead of silently disabling the guard.
+   */
+  onUnresolved?: (toolName: string, via: "name" | "marker") => void;
+}
+
+/**
+ * Prose markers the HOST uses to describe the "exactly one addressing form"
+ * contract. Both were copied from the upstream prompt snapshots in
+ * `microsoft/vscode` (`Agent_Host_E2E___Copilot_prompts_*.prompt.md`).
+ *
+ * These make the detection rename-proof: whatever the tool or its selectors
+ * are called, the contract sentence still identifies it.
+ */
+const ADDRESSING_FORM_MARKERS = [/exactly one addressing form/i, /never mix these forms/i];
+
+/**
+ * Property-description markers that mean "this value must be non-empty".
+ * Upstream writes the JSON-Schema keyword as prose (`{minLength: 1}`), so
+ * neither `minLength` nor `required` is usable programmatically today.
+ */
+const NON_EMPTY_PROPERTY_MARKERS = [/\{minLength:\s*1\}/i, /\bmust not be empty\b/i];
+
+/** Whether a schema node states that its string value must be non-empty. */
+function declaresNonEmpty(schema: unknown): boolean {
+  if (isRecord(schema) && typeof schema.minLength === "number" && schema.minLength >= 1) {
+    return true;
+  }
+  if (!isRecord(schema) || typeof schema.description !== "string") {
+    return false;
+  }
+  return NON_EMPTY_PROPERTY_MARKERS.some((marker) => marker.test(schema.description as string));
+}
+
+/**
+ * Derive, per tool, which argument keys form an exclusive selector group.
+ *
+ * RULES — a spec is produced only when the tool declares the addressing-form
+ * contract, and only keys that carry non-empty evidence join the group:
+ * - The tool qualifies when its description matches an
+ *   {@link ADDRESSING_FORM_MARKERS} sentence, OR when its name is the legacy
+ *   `skill` (the older schema had no marker at all).
+ * - A key joins the group when it is a STRING property, is NOT listed in
+ *   `required` (a required key must never be dropped — the host reports the
+ *   omission precisely), and declares non-empty evidence (schema `minLength >
+ *   0`, or a `{minLength: 1}` / "must not be empty" description).
+ * - Fewer than two qualifying keys means there is nothing to disambiguate, so
+ *   no spec is emitted.
+ *
+ * This is what makes the normalizer survive an upstream rename or an added
+ * selector: the trigger is the contract text and the per-property evidence,
+ * never a hardcoded key list.
+ */
+export function deriveToolSelectorSpecs(
+  tools: readonly ToolSchemaSource[] | undefined,
+  options: ToolSelectorSpecOptions = {},
+): Map<string, readonly string[]> {
+  const specs = new Map<string, readonly string[]>();
+  for (const tool of tools ?? []) {
+    if (!tool.name) {
+      continue;
+    }
+    const description = tool.description ?? "";
+    const viaMarker = ADDRESSING_FORM_MARKERS.some((marker) => marker.test(description));
+    const viaName = /^skill$/i.test(tool.name);
+    if (!viaMarker && !viaName) {
+      continue;
+    }
+
+    const root = tool.inputSchema;
+    if (!isRecord(root) || !isRecord(root.properties)) {
+      // No schema to read: fall back to the legacy trio so the original defect
+      // stays fixed on hosts that omit `inputSchema`.
+      specs.set(tool.name, LEGACY_SKILL_SELECTOR_KEYS);
+      options.onDetected?.(tool.name, LEGACY_SKILL_SELECTOR_KEYS, "name");
+      continue;
+    }
+
+    const declaredRequired = Array.isArray(root.required) ? root.required : [];
+    const selectorKeys = Object.entries(root.properties)
+      .filter(([key, schema]) => {
+        if (isRecord(schema) && schema.type !== "string") {
+          return false;
+        }
+        if (declaredRequired.includes(key)) {
+          return false;
+        }
+        return declaresNonEmpty(schema);
+      })
+      .map(([key]) => key);
+
+    if (selectorKeys.length < 2) {
+      // Upstream drift: the contract sentence is still there but the selector
+      // properties no longer carry non-empty evidence. Report it so the miss is
+      // visible in the output channel instead of a silent no-op.
+      options.onUnresolved?.(tool.name, viaMarker ? "marker" : "name");
+      continue;
+    }
+    specs.set(tool.name, selectorKeys);
+    options.onDetected?.(tool.name, selectorKeys, viaMarker ? "marker" : "name");
+  }
+  return specs;
+}
+
+/**
+ * Normalize a tool call's arguments before handing them to the host.
  *
  * RULES:
- * - The tool declares three OPTIONAL string selectors: `skill` alone, or the
- *   `server` + `uri` pair. Its "exactly one form" contract lives only in
- *   prose descriptions (`minLength: 1` is written as text, not as a schema
- *   keyword), so a model that fills every field with `""` produces a payload
- *   that is schema-legal but semantically invalid.
- * - VS Code's validator treats the PRESENCE of a key as "selector provided",
- *   so `{ "skill": "x", "server": "", "uri": "" }` fails with
- *   `Provide either "skill" or both "server" and "uri", never both selectors`.
- *   Observed 2026-12-01 with OpenAI-family models via this BYOK bridge.
- * - Only EMPTY (`""`) selector values are dropped, and only for the `skill`
- *   tool. Non-empty selectors are never moved, merged or removed, so a
- *   genuinely mixed call still surfaces the host's real error.
+ * - Only a tool with a derived selector spec is touched; every other tool's
+ *   input is returned unchanged (so `oldString: ""` and similar legitimate
+ *   empty strings keep working).
+ * - Only EMPTY (`""`) selector values are dropped. Non-empty selectors are
+ *   never moved, merged or removed, so a genuinely mixed call still surfaces
+ *   the host's own error.
+ * - When every selector is empty, nothing is dropped: there is no form to
+ *   pick, and the host's error is the useful signal.
+ * - Without a spec the legacy `skill` name check applies, because the
+ *   pre-2026-12 schema carried no machine-readable marker.
  *
  * Returns the SAME object when nothing changed (no needless allocation).
  */
-export function normalizeSkillToolInput(name: string, input: object): object {
-  if (!/^skill$/i.test(name) || !isRecord(input)) {
+export function normalizeToolSelectorInput(
+  name: string,
+  input: object,
+  specs?: ReadonlyMap<string, readonly string[]>,
+  onNormalized?: (toolName: string, droppedKeys: readonly string[]) => void,
+): object {
+  if (!isRecord(input)) {
+    return input;
+  }
+
+  const selectorKeys = resolveSelectorKeys(name, specs);
+  if (!selectorKeys) {
     return input;
   }
 
   // RULES: only string selectors participate. A non-string value (e.g. `null`
   // from a strict-mode model) is left exactly as received so the host raises
   // its own, more precise error.
-  const selectorKeys = ["skill", "server", "uri"] as const;
-  const values = new Map<ToolSelectorKey, string>();
+  const values = new Map<string, string>();
   for (const key of selectorKeys) {
     const value = input[key];
     if (typeof value === "string") {
@@ -242,5 +374,32 @@ export function normalizeSkillToolInput(name: string, input: object): object {
   for (const key of emptyKeys) {
     Reflect.deleteProperty(next, key);
   }
+  onNormalized?.(name, emptyKeys);
   return next;
+}
+
+/** Pick the selector group for a tool: schema-derived first, legacy name last. */
+function resolveSelectorKeys(name: string, specs?: ReadonlyMap<string, readonly string[]>): readonly string[] | undefined {
+  const derived = specs?.get(name);
+  if (derived) {
+    return derived;
+  }
+  if (specs) {
+    // A spec map exists, so the caller knows the request's tools. Do not fall
+    // back to the legacy name list here: if the host renamed or restructured
+    // the skill tool, its schema is the only source of truth, and guessing
+    // could drop a parameter that another tool legitimately leaves empty.
+    return undefined;
+  }
+  return /^skill$/i.test(name) ? LEGACY_SKILL_SELECTOR_KEYS : undefined;
+}
+
+/**
+ * Legacy name-only entry point: keeps the original defect fixed for callers
+ * that have no access to the request's tool schemas (unit tests and
+ * non-stream paths constructed without them). Prefer
+ * {@link normalizeToolSelectorInput} with a schema-derived spec.
+ */
+export function normalizeSkillToolInput(name: string, input: object): object {
+  return normalizeToolSelectorInput(name, input);
 }

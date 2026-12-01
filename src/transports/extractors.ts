@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { createReasoningMarkerPart, createThoughtSignaturePart } from "../chatParts";
 import { MAX_THOUGHT_SIGNATURES } from "../config";
-import { normalizeSkillToolInput, parseToolInput, ToolCallAccumulator, type PendingToolCall } from "../toolCallAccumulator";
+import { normalizeToolSelectorInput, parseToolInput, ToolCallAccumulator, type PendingToolCall } from "../toolCallAccumulator";
 import { isRecord } from "../utils";
 import type { ThinkTagFilter } from "./thinkTags";
 import { ReasoningCoalescer } from "./reasoningCoalescer";
@@ -32,10 +32,35 @@ abstract class BaseResponseExtractor {
     protected readonly progress?: vscode.Progress<vscode.LanguageModelResponsePart2>,
     protected readonly localRequestId?: string,
     protected readonly output?: vscode.OutputChannel,
+    /**
+     * Per-tool exclusive selector groups derived from the request's tool
+     * schemas. When present, the extractor trusts ONLY this map and never
+     * falls back to the legacy `skill` name guess — a renamed or restructured
+     * selector tool is then either covered by its schema or left untouched.
+     */
+    protected readonly toolSelectorSpecs?: ReadonlyMap<string, readonly string[]>,
+    protected readonly onToolSelectorNormalized?: (toolName: string, droppedKeys: readonly string[]) => void,
   ) {
     this.reasoningCoalescer = new ReasoningCoalescer(localRequestId, progress);
   }
 
+  /**
+   * Drop empty exclusive-selector arguments for the tools whose contract
+   * requires it, and log every normalization so an upstream schema change
+   * shows up as a line in the output channel instead of a silent no-op.
+   *
+   * Public so transports can reuse the same instance (and its logging seam)
+   * on the non-stream `extractFullParts` path.
+   */
+  normalizeToolInput(name: string, input: object): object {
+    if (!this.toolSelectorSpecs) {
+      return normalizeToolSelectorInput(name, input);
+    }
+    return normalizeToolSelectorInput(name, input, this.toolSelectorSpecs, (toolName, droppedKeys) => {
+      this.output?.appendLine(`[tool-selector] ${toolName}: dropped empty ${droppedKeys.join(", ")}`);
+      this.onToolSelectorNormalized?.(toolName, droppedKeys);
+    });
+  }
   get emittedText(): number {
     return this.emittedTextLength;
   }
@@ -219,8 +244,14 @@ class OpenAiResponseExtractor extends BaseResponseExtractor {
      * Mirrors `toolNamesById` in `src/request/google.ts`.
      */
     private readonly toolNameMap?: ReadonlyMap<string, string>,
+    /**
+     * Per-tool exclusive-selector groups derived from the request's tool
+     * schemas. See `deriveToolSelectorSpecs`.
+     */
+    toolSelectorSpecs?: ReadonlyMap<string, readonly string[]>,
+    onToolSelectorNormalized?: (toolName: string, droppedKeys: readonly string[]) => void,
   ) {
-    super(onReasoningContent, onReasoningDebug, thinkFilter, progress, localRequestId, output);
+    super(onReasoningContent, onReasoningDebug, thinkFilter, progress, localRequestId, output, toolSelectorSpecs, onToolSelectorNormalized);
   }
 
   /** Whether the reasoning loop suppression was triggered. */
@@ -460,7 +491,7 @@ class OpenAiResponseExtractor extends BaseResponseExtractor {
       return new vscode.LanguageModelToolCallPart(
         call.id || `opencodego-tool-${String(Date.now())}-${String(index)}`,
         resolvedName,
-        normalizeSkillToolInput(resolvedName, call.input),
+        this.normalizeToolInput(resolvedName, call.input),
       );
     });
 
@@ -689,7 +720,7 @@ class AnthropicResponseExtractor extends BaseResponseExtractor {
         new vscode.LanguageModelToolCallPart(
           toolCall.id || `opencodego-tool-${String(Date.now())}-${String(index)}`,
           toolCall.name,
-          normalizeSkillToolInput(toolCall.name, parseToolInput(toolCall.arguments)),
+          this.normalizeToolInput(toolCall.name, parseToolInput(toolCall.arguments)),
         ),
     );
 
