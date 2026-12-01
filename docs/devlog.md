@@ -1,6 +1,20 @@
 # 🧠 OPENCODE COPILOT CHAT DEVLOG
 
-**Branch:** `main` | **Updated:** 2026-11-10 Asia/Jakarta | **Current Phase:** `0.8.1` released — cache-rate alert on/off switch + false-positive fix (PR #281) and VS Code 1.145 reasoning coalescing (PR #280), both merged 2026-11-06. Unit suite 604/604, compile clean, VSIX `opencode-copilot-chat-0.8.1.vsix` (1.68 MB) built and installed locally.
+**Branch:** `main` | **Updated:** 2026-12-01 Asia/Jakarta | **Current Phase:** `0.8.2` released; uncommitted work adds a lone-surrogate guard on the outbound JSON payload (chat 400 "lone leading surrogate in hex escape"). Unit suite 656/656, compile clean, lint 7/7.
+
+---
+
+## ✅ Lone surrogate in request payload — HTTP 400 "lone leading surrogate in hex escape" — 2026-12-01
+
+**Scope:** `deepseek-v4.1-flash` on chat-completions rejected every request with a JSON parse error at a fixed column. Verdict: NOVEL (no earlier fix in history — `git log -S"surrogate"` empty, no docs).
+
+**Root cause:** `JSON.stringify` escapes an unpaired UTF-16 surrogate as `\udXXX`, which is valid JSON syntax but invalid Unicode, and the gateway rejects it. Three entry points: (a) local truncation by UTF-16 length — `truncateToolName` (`src/request/openai.ts`) and the autocomplete suffix window (`src/autocomplete/context.ts`); (b) an already-invalid tool result echoed back verbatim; (c) self-poisoning history, where one bad turn is re-serialized every request at the same offset. `historyTrim` was cleared — it drops whole messages and never cuts a string.
+
+**Fix:** three pure helpers in `src/utils.ts` — `sliceCodePointSafe` (cut never splits a pair), `replaceLoneSurrogates` (U+FFFD replacement + count, fast path for clean strings), `stringifyJsonPayload` (`JSON.stringify` with a string-value replacer). `src/transports/engine.ts` serializes through `stringifyJsonPayload` at both serialization points (initial body and the HTTP 400 patch body) and logs `[warn] normalized N lone surrogate code unit(s)`. The two local truncation sites and the autocomplete POST (`src/autocomplete/engine.ts`, which bypasses the engine) use the same helpers. Overhead measured on a 1.2 MB body: ~5 ms → ~8 ms.
+
+**Verification:** `npm run compile` clean; `npm test` **656/656**; `npm run lint` **7/7**. New tests inspect the actual `init.body` passed to `fetch` (previously untested), plus unit coverage for the helpers, the tool-name truncation boundary, and the completion suffix window.
+
+**Docs:** `docs/issues/130-20261201-lone-surrogate-payload-400.md`. CHANGELOG entry deferred to release (repo convention: entries are cut per release). Live confirmation on the reporter's model needs a rebuild + window reload.
 
 ---
 
