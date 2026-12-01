@@ -10,6 +10,7 @@
 import { buildCompletionPrompt } from "./prompt";
 import type { CompletionContext, CompletionEngine, CompletionResult } from "./types";
 import { COMPLETION_REQUEST_TIMEOUT_MS } from "../config";
+import { stringifyJsonPayload } from "../utils";
 
 export { COMPLETION_REQUEST_TIMEOUT_MS } from "../config";
 
@@ -83,7 +84,7 @@ export class ChatCompletionEngine implements CompletionEngine {
           // session id; completions share the persisted per-installation id.
           ...(this.options.sessionId ? { "x-opencode-session": this.options.sessionId } : {}),
         },
-        body: JSON.stringify(body),
+        body: stringifyJsonPayload(body).payload,
         signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
       });
     } catch (error) {

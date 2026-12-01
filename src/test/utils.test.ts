@@ -12,8 +12,11 @@ import {
   isRecord,
   parseJsonSafe,
   positiveNumber,
+  replaceLoneSurrogates,
   sleep,
   sleepWithCancellation,
+  sliceCodePointSafe,
+  stringifyJsonPayload,
   toFiniteNumber,
   type LikeCancellationToken,
 } from "../utils.js";
@@ -163,6 +166,99 @@ describe("utils — escapeHtml", () => {
 
   it("escapes single quotes for single-quoted attribute contexts", () => {
     assert.equal(escapeHtml("it's a 'test'"), "it&#39;s a &#39;test&#39;");
+  });
+});
+
+describe("utils — sliceCodePointSafe", () => {
+  const emoji = "😀"; // U+1F600: two UTF-16 code units
+
+  it("returns the input untouched when it already fits", () => {
+    assert.equal(sliceCodePointSafe("abc", 3), "abc");
+    assert.equal(sliceCodePointSafe("abc", 99), "abc");
+    assert.equal(sliceCodePointSafe("", 5), "");
+  });
+
+  it("truncates to the requested length when no pair straddles the cut", () => {
+    assert.equal(sliceCodePointSafe("abcdef", 3), "abc");
+  });
+
+  it("never splits a surrogate pair", () => {
+    // "a😀b": cutting at index 2 would keep the high surrogate alone.
+    const cut = sliceCodePointSafe(`a${emoji}b`, 2);
+    assert.equal(cut, "a", "drops the half pair instead of keeping a lone surrogate");
+    assert.ok(!/\p{Cs}/u.test(cut), "result must be well-formed");
+  });
+
+  it("keeps a complete pair that ends exactly at the limit", () => {
+    assert.equal(sliceCodePointSafe(`a${emoji}`, 3), `a${emoji}`);
+  });
+
+  it("returns an empty string for non-positive limits", () => {
+    assert.equal(sliceCodePointSafe(`a${emoji}`, 0), "");
+    assert.equal(sliceCodePointSafe(`a${emoji}`, -1), "");
+  });
+});
+
+describe("utils — replaceLoneSurrogates", () => {
+  const high = "\uD83D";
+  const low = "\uDE00";
+  const pair = `${high}${low}`;
+
+  it("leaves well-formed strings identical and reports zero replacements", () => {
+    const clean = `hi ${pair} there \u00e9`;
+    const result = replaceLoneSurrogates(clean);
+    assert.equal(result.text, clean);
+    assert.equal(result.replaced, 0);
+  });
+
+  it("replaces a lone high surrogate", () => {
+    const result = replaceLoneSurrogates(`a${high}b`);
+    assert.equal(result.text, "a\uFFFDb");
+    assert.equal(result.replaced, 1);
+  });
+
+  it("replaces a lone low surrogate", () => {
+    const result = replaceLoneSurrogates(`a${low}b`);
+    assert.equal(result.text, "a\uFFFDb");
+    assert.equal(result.replaced, 1);
+  });
+
+  it("never touches a well-formed pair", () => {
+    const result = replaceLoneSurrogates(`a${pair}b`);
+    assert.equal(result.text, `a${pair}b`);
+    assert.equal(result.replaced, 0);
+  });
+
+  it("counts every lone unit across a longer string", () => {
+    const result = replaceLoneSurrogates(`${high}x${low}x${high}`);
+    assert.equal(result.replaced, 3);
+  });
+});
+
+describe("utils — stringifyJsonPayload", () => {
+  const high = "\uD83D";
+
+  it("is byte-identical to JSON.stringify for well-formed bodies", () => {
+    const body = { model: "m", messages: [{ role: "user", content: "hello 😀 नमस्ते" }], n: 3, ok: true, nested: { a: [1, 2] } };
+    const result = stringifyJsonPayload(body);
+    assert.equal(result.payload, JSON.stringify(body));
+    assert.equal(result.replacedSurrogates, 0);
+  });
+
+  it("normalizes a lone surrogate in a nested string value", () => {
+    const body = { messages: [{ role: "tool", content: `x${high}` }] };
+    const result = stringifyJsonPayload(body);
+    assert.ok(!result.payload.includes("\\ud83d"), `payload must not contain a lone escape: ${result.payload}`);
+    assert.equal(result.replacedSurrogates, 1);
+    const parsed = JSON.parse(result.payload) as { messages: { content: string }[] };
+    assert.equal(parsed.messages[0].content, "x\uFFFD", "the lone surrogate becomes U+FFFD");
+  });
+
+  it("round-trips a normalized payload through JSON.parse", () => {
+    const body = { text: `a${high}b`, other: "plain" };
+    const parsed = JSON.parse(stringifyJsonPayload(body).payload) as { text: string; other: string };
+    assert.equal(parsed.other, "plain");
+    assert.ok(!/\p{Cs}/u.test(parsed.text));
   });
 });
 

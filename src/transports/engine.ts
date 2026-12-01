@@ -28,7 +28,7 @@ import {
   setContextWindowOutputBufferForRequest,
 } from "../contextWindowHookBridge";
 import { formatUsageLogLine } from "../usage/usage";
-import { getErrorMessage, parseRetryAfterMs, sleepWithCancellation } from "../utils";
+import { getErrorMessage, parseRetryAfterMs, sleepWithCancellation, stringifyJsonPayload } from "../utils";
 import { parseServerSentEvent, isStreamTruncated } from "./sse";
 import { reportProgressPart, type RequestUsageSummary, type StreamOpenCodeResponseOptions } from "./streamParts";
 import type { TransportRequestSummary } from "../core/transport";
@@ -190,7 +190,18 @@ export async function streamOpenCodeResponse(options: StreamOpenCodeResponseOpti
       setContextWindowOutputBufferForRequest(localRequestId, options.contextWindowOutputBuffer);
     }
 
-    let rawPayload = JSON.stringify(options.body);
+    // Serialize through `stringifyJsonPayload` so a lone surrogate anywhere in
+    // the transcript (a tool result cut mid-emoji, or a history turn that was
+    // already poisoned on an earlier request) becomes U+FFFD instead of a
+    // `\udXXX` escape. The gateway rejects those with HTTP 400 "lone leading
+    // surrogate in hex escape" and the failure would then repeat every turn.
+    const serialized = stringifyJsonPayload(options.body);
+    let rawPayload = serialized.payload;
+    if (serialized.replacedSurrogates > 0) {
+      options.output?.appendLine(
+        `[warn] normalized ${String(serialized.replacedSurrogates)} lone surrogate code unit(s) in the request payload (invalid UTF-16 from a truncated tool result or transcript entry)`,
+      );
+    }
 
     // Log request for debugging latency.
     options.output?.appendLine(
@@ -289,7 +300,10 @@ export async function streamOpenCodeResponse(options: StreamOpenCodeResponseOpti
         break;
       }
       options.output?.appendLine(`[retry] HTTP 400 recoverable: ${patch.reason}. Retrying with patched body…`);
-      payload = JSON.stringify(patch.body);
+      // Same surrogate normalization as the initial serialize: the patched body
+      // is rebuilt from the parsed payload, so it must not bypass the guard.
+      const patched = stringifyJsonPayload(patch.body);
+      payload = patched.payload;
       rawPayload = payload;
       response = await fetchWithTransientRetry(payload);
       options.output?.appendLine(`[retry] Response after patch: ${String(response.status)} ${response.statusText}`);

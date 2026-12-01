@@ -8,6 +8,7 @@
  */
 
 import { DEFAULT_INLINE_PREFIX_LINES, DEFAULT_INLINE_SUFFIX_CHARS } from "../config";
+import { sliceCodePointSafe } from "../utils";
 
 export {
   DEFAULT_INLINE_PREFIX_LINES as DEFAULT_PREFIX_LINES,
@@ -79,7 +80,9 @@ export function buildCompletionWindow(text: string, offset: number, options: Com
 
   // Suffix: bounded characters after the cursor, cut at a line boundary when
   // possible so the model isn't asked to continue a half-typed line twice.
-  let suffix = afterCursor.slice(0, suffixChars);
+  // The bound is code-point safe: document text routinely contains emoji, and
+  // cutting between surrogate halves would put an invalid string in the body.
+  let suffix = sliceCodePointSafe(afterCursor, suffixChars);
   const newlineIdx = suffix.indexOf("\n");
   if (newlineIdx >= 0) {
     suffix = suffix.slice(0, newlineIdx + 1);

@@ -291,3 +291,34 @@ describe("buildToolNameMap — truncated → original round-trip", () => {
     assert.equal(buildToolNameMap([makeToolLocal("a".repeat(72))], "").size, 0);
   });
 });
+
+describe("truncateToolName — surrogate-safe cutting", () => {
+  /*
+   * The 55-character prefix is a UTF-16 length bound. A name whose emoji
+   * straddles that boundary must not keep half a surrogate pair: the truncated
+   * name is echoed back by the model on later turns, and the gateway rejects
+   * the request with "lone leading surrogate in hex escape".
+   */
+  const emoji = "😀";
+  const nameWithEmojiAtCut = `${"a".repeat(54)}${emoji}${"b".repeat(20)}`;
+
+  it("never leaves a lone surrogate in the truncated name", () => {
+    const truncated = truncateToolName(nameWithEmojiAtCut);
+    assert.ok(!/\p{Cs}/u.test(truncated), `truncated name must be well-formed, got: ${JSON.stringify(truncated)}`);
+    assert.ok(!JSON.stringify(truncated).includes("\\ud"), "serialized name must not contain a lone surrogate escape");
+  });
+
+  it("stays within the 64-character limit", () => {
+    assert.ok(truncateToolName(nameWithEmojiAtCut).length <= 64);
+  });
+
+  it("still produces a deterministic, unique name", () => {
+    const first = truncateToolName(nameWithEmojiAtCut);
+    assert.equal(truncateToolName(nameWithEmojiAtCut), first);
+    assert.notEqual(truncateToolName(`${"a".repeat(54)}${emoji}${"c".repeat(20)}`), first, "hash keeps different names apart");
+  });
+
+  it("leaves short names untouched", () => {
+    assert.equal(truncateToolName("read_file"), "read_file");
+  });
+});
