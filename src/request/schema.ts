@@ -61,6 +61,15 @@ const LEAF_SCHEMA_KEYWORDS = new Set([
 const GOOGLE_UNSUPPORTED_LEAF_KEYWORDS = new Set(["const"]);
 
 /**
+ * Leaf keywords accepted by the Gemini target that the shared set does not
+ * carry, because they are OpenAPI-3 / Gemini specific rather than core JSON
+ * Schema. `nullable` is declared by the proto (`bool nullable = 4`), so it is
+ * safe to emit and is the ONLY way to express "may be null" once a union
+ * `type` array has been flattened.
+ */
+const GOOGLE_EXTRA_LEAF_KEYWORDS = new Set(["nullable"]);
+
+/**
  * Gemini `Schema.enum` is `repeated string`, so a numeric/boolean `enum`
  * cannot be represented. Returns the values only when every entry is a string;
  * otherwise the caller drops the keyword (keeping `type` + bounds) instead of
@@ -76,6 +85,41 @@ function googleSafeEnum(values: unknown): string[] | undefined {
   // `values` is `any[]` after the `Array.isArray` guard; the every-check above
   // proves the runtime shape, so an explicit cast would be redundant.
   return values;
+}
+
+/** Whether a schema node declares only the null type (`null`/`NULL`). */
+function isNullTypeNode(value: unknown): boolean {
+  return isRecord(value) && typeof value.type === "string" && value.type.toLowerCase() === "null";
+}
+
+/**
+ * Flatten a JSON-Schema union `type` array into the Gemini `Schema` shape.
+ *
+ * RULES (verified against `googleapis/js-genai` `flattenTypeArrayToAnyOf`,
+ * which performs the identical transform before sending):
+ * - `Schema.type` is a SINGULAR enum, so `type: ["string", "null"]` would fail
+ *   proto parsing if forwarded as an array.
+ * - `"null"` in the list becomes `nullable: true` (the proto's only way to
+ *   express null-ability).
+ * - One remaining type → `type`; several → `anyOf` variants.
+ * - A union of nothing but `null` has no representation; the node is left
+ *   type-less rather than sent as `type: "null"` (the official SDK throws for
+ *   that case).
+ */
+function applyGoogleTypeUnion(result: Record<string, unknown>, types: unknown[]): void {
+  const named = types.filter((entry): entry is string => typeof entry === "string");
+  const nonNull = named.filter((entry) => entry.toLowerCase() !== "null");
+  if (nonNull.length !== named.length) {
+    result.nullable = true;
+  }
+  if (nonNull.length === 1) {
+    result.type = nonNull[0];
+    return;
+  }
+  if (nonNull.length > 1) {
+    const variants = nonNull.map((entry) => ({ type: entry }));
+    result.anyOf = [...(Array.isArray(result.anyOf) ? (result.anyOf as unknown[]) : []), ...variants];
+  }
 }
 
 export function sanitizeToolSchema(schema: unknown, target: ToolSchemaTarget = "generic"): object {
@@ -172,12 +216,33 @@ function sanitizeJsonSchemaNode(
         if (target === "google" && key === "additionalProperties") {
           continue;
         }
+        // RULES (proto `optional Schema items = 6` is SINGULAR): a legacy
+        // tuple form (`items: [A, B]`) cannot be expressed, so only the first
+        // element is kept. Same for `additionalProperties: true` (a boolean is
+        // not a Schema) — `sanitizeJsonSchemaNode` returns the boolean here,
+        // which the google target never reaches because the key is dropped.
+        if (target === "google" && key === "items" && Array.isArray(child)) {
+          const first: unknown = child[0];
+          result.items = first === undefined ? {} : sanitizeJsonSchemaNode(first, root, seenRefs, visiting, depth + 1, target);
+          continue;
+        }
         result[key] = sanitizeJsonSchemaNode(child, root, seenRefs, visiting, depth + 1, target);
         continue;
       }
 
       if ((key === "anyOf" || key === "oneOf" || key === "allOf") && Array.isArray(child)) {
-        const sanitizedVariants = child.map((item) => sanitizeJsonSchemaNode(item, root, seenRefs, visiting, depth + 1, target));
+        const sanitizedVariants = child
+          // A `{type: "null"}` branch becomes `nullable: true` on the parent
+          // instead of an anyOf branch — the proto has no usable NULL schema
+          // branch, and the official SDK performs the same collapse.
+          .filter((item) => {
+            if (target === "generic" || !isNullTypeNode(item)) {
+              return true;
+            }
+            result.nullable = true;
+            return false;
+          })
+          .map((item) => sanitizeJsonSchemaNode(item, root, seenRefs, visiting, depth + 1, target));
         if (target === "google") {
           // RULES (Gemini `Schema` proto): only `any_of` exists. `oneOf` maps
           // onto it (both mean "validate against ≥1 subschema"); `allOf` has no
@@ -186,16 +251,22 @@ function sanitizeJsonSchemaNode(
           if (key === "allOf") {
             continue;
           }
-          result.anyOf = [...(Array.isArray(result.anyOf) ? (result.anyOf as unknown[]) : []), ...sanitizedVariants];
+          if (sanitizedVariants.length) {
+            result.anyOf = [...(Array.isArray(result.anyOf) ? (result.anyOf as unknown[]) : []), ...sanitizedVariants];
+          }
           continue;
         }
         result[key] = sanitizedVariants;
         continue;
       }
 
-      if (LEAF_SCHEMA_KEYWORDS.has(key)) {
+      if (isEmittedKeyword(key, target)) {
         emitLeafKeyword(result, key, child, target);
       }
+    }
+
+    if (target === "google") {
+      inferGoogleType(result);
     }
 
     return result;
@@ -204,13 +275,52 @@ function sanitizeJsonSchemaNode(
   }
 }
 
+/** Whether a schema keyword survives into the sanitized output for a target. */
+function isEmittedKeyword(key: string, target: ToolSchemaTarget): boolean {
+  if (LEAF_SCHEMA_KEYWORDS.has(key)) {
+    return true;
+  }
+  return target === "google" && GOOGLE_EXTRA_LEAF_KEYWORDS.has(key);
+}
+
+/**
+ * Fill in a `type` for a Google schema node that declares structure but no
+ * type. The proto marks `type` as REQUIRED and its default
+ * (`TYPE_UNSPECIFIED`) is documented as "should not be used", which is
+ * fragile under constrained decoding.
+ *
+ * Only inferred from a structural hint (`properties` → object, `items` →
+ * array, all-string `enum` → string); a hint-free node is left type-less rather
+ * than guessed at.
+ */
+function inferGoogleType(result: Record<string, unknown>): void {
+  if (typeof result.type === "string" || Array.isArray(result.anyOf)) {
+    return;
+  }
+  if (isRecord(result.properties)) {
+    result.type = "object";
+    return;
+  }
+  if (result.items !== undefined) {
+    result.type = "array";
+    return;
+  }
+  if (googleSafeEnum(result.enum)) {
+    result.type = "string";
+  }
+}
+
 /**
  * Copy one leaf keyword into `result`, applying the target's restrictions.
  *
- * RULES (target `"google"`): `const` is dropped (the proto has no such field)
- * and `enum` is kept only when every entry is a string (`Schema.enum` is
- * `repeated string`). Everything else in {@link LEAF_SCHEMA_KEYWORDS} is
- * declared by the proto and copied verbatim.
+ * RULES (target `"google"`):
+ * - `const` is dropped — the proto declares no such field.
+ * - `enum` is kept only when every entry is a string (`Schema.enum` is
+ *   `repeated string`).
+ * - `type` union arrays are flattened to `type` + `nullable`/`anyOf`, because
+ *   the proto's `type` is a singular enum.
+ * - Everything else in {@link LEAF_SCHEMA_KEYWORDS} (and `nullable`) is
+ *   declared by the proto and copied verbatim.
  */
 function emitLeafKeyword(result: Record<string, unknown>, key: string, value: unknown, target: ToolSchemaTarget): void {
   if (target !== "generic" && GOOGLE_UNSUPPORTED_LEAF_KEYWORDS.has(key)) {
@@ -224,6 +334,10 @@ function emitLeafKeyword(result: Record<string, unknown>, key: string, value: un
     result.enum = stringEnum;
     return;
   }
+  if (target !== "generic" && key === "type" && Array.isArray(value)) {
+    applyGoogleTypeUnion(result, value);
+    return;
+  }
   result[key] = value;
 }
 
@@ -235,9 +349,12 @@ function emitLeafKeyword(result: Record<string, unknown>, key: string, value: un
 function shallowJsonSchema(value: Record<string, unknown>, target: ToolSchemaTarget): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    if (LEAF_SCHEMA_KEYWORDS.has(key)) {
+    if (isEmittedKeyword(key, target)) {
       emitLeafKeyword(result, key, child, target);
     }
+  }
+  if (target === "google") {
+    inferGoogleType(result);
   }
   return result;
 }

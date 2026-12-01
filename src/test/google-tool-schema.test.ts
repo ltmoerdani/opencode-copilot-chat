@@ -220,3 +220,78 @@ describe("generic target — unchanged wire shape", () => {
     assert.deepEqual(result.properties.level.enum, [1, 2, 3]);
   });
 });
+
+describe("google tool schema — type union, casing, items and nullable", () => {
+  it("flattens a single-type union into type + nullable (proto type is singular)", () => {
+    const parameters = googleParameters({
+      type: "object",
+      properties: { note: { type: ["string", "null"] } },
+    });
+
+    const nested = (parameters.properties as Record<string, Record<string, unknown>>).note;
+    assert.equal(nested.type, "string");
+    assert.equal(nested.nullable, true);
+    assert.equal(Array.isArray(nested.type), false, "type must not be an array");
+  });
+
+  it("turns a multi-type union into anyOf plus nullable", () => {
+    const parameters = googleParameters({
+      type: "object",
+      properties: { value: { type: ["string", "number", "null"] } },
+    });
+
+    const nested = (parameters.properties as Record<string, Record<string, unknown>>).value;
+    assert.equal(nested.nullable, true);
+    assert.deepEqual(nested.anyOf, [{ type: "string" }, { type: "number" }]);
+    assert.equal("type" in nested, false);
+  });
+
+  it("never emits a null-only type", () => {
+    const parameters = googleParameters({
+      type: "object",
+      properties: { nothing: { type: ["null"] } },
+    });
+
+    const nested = (parameters.properties as Record<string, Record<string, unknown>>).nothing;
+    assert.equal("type" in nested, false);
+    assert.equal(nested.nullable, true);
+  });
+
+  it("collapses a {type: null} anyOf branch into nullable on the parent", () => {
+    const parameters = googleParameters({
+      type: "object",
+      properties: { maybe: { anyOf: [{ type: "null" }, { type: "string" }] } },
+    });
+
+    const nested = (parameters.properties as Record<string, Record<string, unknown>>).maybe;
+    assert.equal(nested.nullable, true);
+    assert.deepEqual(nested.anyOf, [{ type: "string" }]);
+  });
+
+  it("keeps only the first schema of a legacy tuple items array", () => {
+    const parameters = googleParameters({
+      type: "object",
+      properties: { pair: { type: "array", items: [{ type: "string" }, { type: "number" }] } } as Record<string, unknown>,
+    });
+
+    const items = (parameters.properties as Record<string, Record<string, unknown>>).pair.items as Record<string, unknown>;
+    assert.equal(Array.isArray(items), false);
+    assert.equal(items.type, "string");
+  });
+
+  it("infers a type for a node that only declares properties or items", () => {
+    const parameters = googleParameters({
+      type: "object",
+      properties: {
+        noTypeObject: { properties: { inner: { type: "string" } } },
+        noTypeArray: { items: { type: "string" } },
+        noTypeEnum: { enum: ["a", "b"] },
+      },
+    });
+
+    const properties = parameters.properties as Record<string, Record<string, unknown>>;
+    assert.equal(properties.noTypeObject.type, "object");
+    assert.equal(properties.noTypeArray.type, "array");
+    assert.equal(properties.noTypeEnum.type, "string");
+  });
+});

@@ -139,22 +139,59 @@ tool with an allowlist-free (exact-name) match and to empty values only, so it c
 - Live confirmation on `gemini-4-carbon` with a real MCP tool set still needs the reporter's Zen key and a
   rebuilt VSIX; the unit layer proves the wire shape, not the gateway's acceptance.
 
+## Follow-up pass — value-shape normalization (2026-12-01, same branch)
+
+A deeper audit found that the keyword pruner was complete (no further keywords needed removal), but four
+VALUE shapes could still be rejected by the typed `Schema` proto. All were verified against the official SDK,
+which performs the identical transforms before sending:
+
+| Value shape                          | Why it fails                                                                          | Normalization now applied                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `type: ["string", "null"]`           | `Schema.type` is a SINGULAR enum; an array cannot parse                               | `"null"` → `nullable: true`, remaining type → `type`                       |
+| `type: ["string", "number", "null"]` | Same                                                                                  | `nullable: true` + `anyOf: [{type:"string"},{type:"number"}]`              |
+| `type: ["null"]`                     | Proto has no representable null-only schema                                           | `nullable: true`, no `type`                                                |
+| `anyOf: [{type:"null"}, X]`          | Same                                                                                  | `{type:"null"}` branch collapses into `nullable: true` on the parent       |
+| `items: [A, B]` (legacy tuple)       | `optional Schema items = 6` is SINGULAR                                               | first element kept only                                                    |
+| node with structure but no `type`    | Proto marks `type` REQUIRED; `TYPE_UNSPECIFIED` is documented as "should not be used" | inferred from `properties`/`items`/string-`enum`; otherwise left type-less |
+
+Evidence for each transform is the official client, not inference: `googleapis/js-genai`
+`src/_transformers.ts` contains `flattenTypeArrayToAnyOf()` (type array → `nullable` + `type`/`anyOf` exactly
+as implemented here), the anyOf-with-null collapse, and the `additionalProperties` skip; `python-genai` maps
+`Optional[T]` to `nullable = true` and raises for non-string enum literals. ProtoJSON's rule — "the parser **should reject** unknown fields by default" — is what makes the keyword pruning mandatory in the first place.
+
+Verification for this pass: `npm test` **685/685**, `npm run lint` **7/7**, and red→green proven by stashing
+`src/request/schema.ts` — the six new cases fail **6/6** on the previous code and pass on the new one.
+
 ## Open follow-ups
 
 - **`parameters_json_schema`** (field 6) accepts full JSON Schema and Google's own proto comment uses
-  `additionalProperties: false` there. Switching the Google builder to that field would remove the pruning
-  entirely — but it must first be proven that the OpenCode gateway forwards it (the field is newer than
-  `parameters`). Not attempted here; would be a follow-up with its own live probe.
-- **`nullable`** — the proto declares it, our sanitizer drops it (it is not in `LEAF_SCHEMA_KEYWORDS`). Harmless
-  today (VS Code schemas rarely use it), but it is a lost hint worth restoring if a tool needs it.
-- **Upstream skill schema** — the real fix is for VS Code to express the selector contract as
-  `dependentRequired` / a real `minLength` instead of prose. Worth a `microsoft/vscode` issue.
+  `additionalProperties: false` there. Research verdict: our side is ready (the engine forwards the body verbatim
+  — `src/transports/engine.ts:198/222-229`, no field whitelist), but the **gateway's** proto revision is
+  unproven, and there are two failure modes that would be worse than today:
+  (a) the gateway silently DROPS the field → tools arrive schema-less and the model invents arguments;
+  (b) the gateway 400s on it → the current unknown-name retry would strip the field WITHOUT restoring
+  `parameters`, which is the same schema-less degradation. Three changes would be required before shipping it
+  (`google.ts` emit, a mutex/fallback retry pattern, and tests that read the new field), plus a live probe. Since
+  `parameters` and `parameters_json_schema` are mutually exclusive in the proto, this stays a separate
+  decision, not a patch to this fix.
+- **`'parameters is required'`-style mutex errors** are not in the recoverable-400 table. If the field-6 path is
+  ever pursued, that pattern must be added with a _fallback rebuild_ of `parameters` rather than a strip.
+- **Upstream skill schema** — no upstream issue exists yet for the selector contract (`gh search` across
+  `microsoft/vscode` and the archived `vscode-copilot-chat` returns zero hits for the error text, `dependentRequired`,
+  or a real `minLength`). The durable fix is for VS Code to encode the contract in the schema. Our
+  `normalizeSkillToolInput()` depends on the exact tool name and the exact three selector keys, so a rename
+  upstream would silently turn it into a no-op — worth a regression test if the tool ever changes.
 - **`oneOf` strictness** — mapping `oneOf` to `anyOf` relaxes "exactly one" to "at least one". For Gemini
   arguments this is acceptable (the model is choosing a shape, not validating data), but it is a documented
   semantic relaxation, not a lossless transform.
+- **`enum` on numeric types** — the proto allows `enum` on `INTEGER`/`NUMBER` as long as values are STRINGS
+  (`{type:INTEGER, enum:["101","201"]}`). We currently drop numeric enums entirely; stringifying them would
+  preserve the constraint. Lossy-but-valid today, so deferred.
 
 ## Sources
 
 - [`google/ai/generativelanguage/v1beta/content.proto` — `message Schema`](https://raw.githubusercontent.com/googleapis/googleapis/master/google/ai/generativelanguage/v1beta/content.proto)
+- [`googleapis/js-genai` `src/_transformers.ts` — `flattenTypeArrayToAnyOf`](https://raw.githubusercontent.com/googleapis/js-genai/main/src/_transformers.ts)
+- [ProtoJSON — unknown fields are rejected by default](https://protobuf.dev/programming-guides/json/)
 - [`FunctionDeclaration.parameters_json_schema` (field 6)](https://raw.githubusercontent.com/googleapis/googleapis/master/google/ai/generativelanguage/v1beta/content.proto)
 - [Gemini function calling — parameters as OpenAPI schema subset](https://ai.google.dev/gemini-api/docs/function-calling)

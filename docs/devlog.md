@@ -18,6 +18,8 @@
 
 **Docs:** `docs/issues/131-20261201-gemini-tool-schema-unknown-name-400.md`; `ARCHITECTURE-MAP.md` request-builders row updated. CHANGELOG entry deferred to release (repo convention: entries are cut per release). Live confirmation on `gemini-4-carbon` needs the reporter's key + a rebuilt VSIX.
 
+**Follow-up pass (same day, same branch):** the keyword pruner was already complete, but four value SHAPES could still trip the typed proto. Verified against the official SDK (`googleapis/js-genai` `_transformers.ts` `flattenTypeArrayToAnyOf`, `python-genai` `Optional[T] → nullable`): union `type` arrays are flattened to `type` + `nullable`/`anyOf` (null-only → `nullable` with no `type`), a `{type:"null"}` anyOf branch collapses into `nullable` on the parent, a legacy tuple `items: [A, B]` keeps only the first schema, and a typed-less structural node infers `object`/`array`/`string` from `properties`/`items`/string-`enum` (`type` is REQUIRED and `TYPE_UNSPECIFIED` is "should not be used"). `nullable` joined the Google leaf set. Verification: `npm test` **685/685**, `npm run lint` **7/7**, red→green by stashing `schema.ts` — the six new cases fail 6/6 on the old code.
+
 ---
 
 ## ✅ Lone surrogate in request payload — HTTP 400 "lone leading surrogate in hex escape" — 2026-12-01
