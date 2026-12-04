@@ -141,7 +141,7 @@ export async function prepareChatRequest(
     );
   }
 
-  const rawModelId = model.rawModelId ?? resolveRawModelId(model.id);
+  const rawModelId = resolveRawModelId(model);
   const convertedMessages = await Promise.all(
     messages.map((message) => convertMessage(message, deps.reasoningContentByToolCallId, rawModelId)),
   );
