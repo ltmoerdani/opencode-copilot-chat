@@ -4,7 +4,7 @@ import { VISION_CAPABLE_MODELS } from "../models/metadata";
 import { getModelMetadataSnapshot } from "../models/metadataFetcher";
 import { GO_VENDOR, ZEN_VENDOR } from "../providerTypes";
 import { dataPartToBase64 } from "./messages";
-import { resolveRawModelId, resolveVendorFromId } from "./settings";
+import { resolveRawModelId } from "./settings";
 import { imageDescriptionKey, lookupImageDescriptions, storeImageDescriptions } from "../visionProxyCache";
 
 /** Placeholder used when the vision model returns no text for an image. */
@@ -256,8 +256,8 @@ export async function showVisionProxyPicker(context: vscode.ExtensionContext): P
 
   const modelItems = allModels
     .map((m) => {
-      const rawId = resolveRawModelId(m.id);
-      const vendor = resolveVendorFromId(m.id);
+      const rawId = resolveRawModelId(m);
+      const vendor = m.vendor;
       const lookupId = `${vendor}:${rawId}`;
       const fromLookup = visionCapableIds.has(lookupId);
       const fromName = [...visionCapableIds].some((id) => m.id.includes(id.replace(/^(opencodego|opencodezen|copilot):/, "")));

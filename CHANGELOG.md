@@ -2,6 +2,12 @@
 
 All notable changes to the **OpenCode Go BYOK Provider** extension are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- **`[Models]` General model IDs are now stable bare IDs, so `.model-router.yaml` pins survive metadata revision bumps (issue #293).** General models register `id: modelId` instead of `vendor:model::revision`; the agent-host variant keeps `id: modelId::agent-host`. Freshness invalidation stays on the `version` field, and request paths prefer the carried `rawModelId`. One-time migration: sessions and pins referencing the old `vendor:model::revision` ID need a single re-select. Documented in `docs/issues/132-20261204-issue293-stable-model-id-alias.md`.
+
 ## [0.8.3] — 2026-12-01
 
 ### Fixed

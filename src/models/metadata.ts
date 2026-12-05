@@ -1,4 +1,4 @@
-import { GO_VENDOR, ZEN_VENDOR, type ProviderVendor, type AllProviderVendor } from "../providerTypes";
+import { GO_VENDOR, ZEN_VENDOR, type ProviderVendor } from "../providerTypes";
 import { MODEL_LIMITS_BY_PROVIDER, MODELS_WITHOUT_TEMPERATURE, VISION_CAPABLE_MODELS } from "./modelTables";
 
 export interface BaseModelLimits {
@@ -140,16 +140,8 @@ export interface ModelsDevResponse {
   "opencode-go"?: ModelsDevProviderRecord;
 }
 
-import {
-  DEFAULT_MODEL_CONTEXT_WINDOW,
-  DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
-  FREE_ZEN_MODEL_IDS,
-  MODEL_METADATA_CACHE_TTL_MS,
-  MODEL_METADATA_REVISION,
-} from "../config";
+import { DEFAULT_MODEL_CONTEXT_WINDOW, DEFAULT_MODEL_MAX_OUTPUT_TOKENS, FREE_ZEN_MODEL_IDS, MODEL_METADATA_CACHE_TTL_MS } from "../config";
 import { positiveNumber } from "../utils";
-
-export { MODELS_DEV_API_URL, MODEL_METADATA_REVISION, MODEL_METADATA_CACHE_KEY, MODEL_METADATA_CACHE_TTL_MS } from "../config";
 
 const DEFAULT_MODEL_LIMITS: BaseModelLimits = {
   contextWindow: DEFAULT_MODEL_CONTEXT_WINDOW,
@@ -171,10 +163,6 @@ export { VISION_CAPABLE_MODELS };
 
 export function isFreshModelMetadata(snapshot: CachedModelMetadataSnapshot): boolean {
   return Date.now() - snapshot.fetchedAt < MODEL_METADATA_CACHE_TTL_MS;
-}
-
-export function toEffectiveModelId(modelId: string, vendor: AllProviderVendor): string {
-  return `${vendor}:${modelId}::${MODEL_METADATA_REVISION}`;
 }
 
 export function bundledModelMetadataSnapshot(): CachedModelMetadataSnapshot {
