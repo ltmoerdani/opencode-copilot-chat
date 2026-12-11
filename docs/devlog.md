@@ -1,6 +1,20 @@
 # 🧠 OPENCODE COPILOT CHAT DEVLOG
 
-**Branch:** `main` | **Updated:** 2026-12-07 Asia/Jakarta | **Current Phase:** stable bare model IDs for routers (issue #293) — general models register `id: modelId`, agent-host keeps `id: modelId::agent-host`, freshness stays on `version`, requests prefer `rawModelId`. One-time re-select for old sessions and pins. Unit suite 703/703, compile clean, lint 7/7.
+**Branch:** `main` | **Updated:** 2026-12-11 Asia/Jakarta | **Current Phase:** stable bare model IDs for routers (issue #293) plus the SubQ Savant Responses routing fix. Unit suite 708/708, compile clean, lint 7/7.
+
+---
+
+## ✅ SubQ Savant HTTP 400 `input[N].output` — rute Responses — 2026-12-11
+
+**Scope:** one report — `subq-savant-1.4-free` on the Go gateway failed with `[validation_error] input/4/output: must be string; must be array; must match a schema in anyOf`. Verdict: NOVEL (no earlier subq/savant mention anywhere in `src/` or `docs/`).
+
+**Root cause:** the error path is Responses-API grammar (`input[N].output`), but `src/core/registry.ts` had no `subq-` row, so the catch-all sent the model to `/v1/chat/completions`. Both live catalogs (`GET /zen/go/v1/models`, `GET /zen/v1/models`) declare ONLY `api.responses` for this family with `recommended_api: "responses"`; models.dev (`opencode-go/models/subq-savant-1.4-free`) agrees. The gateway therefore transcoded `messages` into a Responses `input` array upstream, and any `role:"tool"` entry became an `input[N].output` value that failed SubQ's `string | array` union — first reproduced as soon as a tool result entered the history.
+
+**Fix:** `src/core/registry.ts:106` adds `{ family: "subq", patterns: [/^subq-/i], endpointKind: "responses", sdkPackage: "@ai-sdk/openai", thinkingFamily: null }` before the catch-all. The existing Responses builder already emits `function_call_output.output` as a string (`src/responsesRequest.ts` → `responsesToolOutput`), so the failing shape cannot be produced. `src/models/modelTables.ts` adds both subq ids to `MODELS_WITHOUT_TEMPERATURE` (catalog says `temperature: false`), closing the second 400 that would appear when the live metadata fetch is unavailable. `thinkingFamily: null` matches the existing `grok-*` responses models: `FallbackThinking` only renders its generic picker for chat-completions, so no picker is offered rather than one that silently no-ops.
+
+**Verification:** `npm run lint` 7-check gate pass on the merged tree, **708/708** tests. New case in `src/test/registry.test.ts` asserts both subq ids route to `responsesUrl` on Go and Zen and that `thinkingFamily` is `null`.
+
+**Docs:** `docs/issues/133-20261211-subq-savant-responses-routing-400.md`; CHANGELOG `[Unreleased]`. Live confirmation needs the reporter's key + a rebuilt VSIX (endpoint + stream parser + tool-output shape change together).
 
 ---
 
