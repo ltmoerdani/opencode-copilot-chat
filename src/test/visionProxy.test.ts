@@ -1,5 +1,6 @@
-import { describe, it } from "node:test";
+import { describe, it, before } from "node:test";
 import assert from "node:assert/strict";
+import { createMockContext, installVscodeMock } from "./helpers/goUsageTestUtils.js";
 import { buildStableModelCapabilities } from "../models/modelCapabilities";
 import {
   clearImageDescriptionCache,
@@ -9,6 +10,14 @@ import {
   lookupImageDescriptions,
   storeImageDescriptions,
 } from "../visionProxyCache";
+
+installVscodeMock();
+
+let readVisionProxySelection: typeof import("../provider/visionProxy.js").readVisionProxySelection;
+
+before(async () => {
+  ({ readVisionProxySelection } = await import("../provider/visionProxy.js"));
+});
 
 /**
  * Vision proxy condition tests.
@@ -173,5 +182,17 @@ describe("vision proxy image description cache", () => {
 
     clearImageDescriptionCache();
     assert.equal(imageDescriptionCache.size, 0);
+  });
+});
+
+describe("readVisionProxySelection", () => {
+  it("reads the stored bare ID plus vendor", () => {
+    const context = createMockContext({ "opencodego.visionProxyModelId": "kimi-k3", "opencodego.visionProxyModelVendor": "opencodego" });
+    assert.deepEqual(readVisionProxySelection(context as never), { id: "kimi-k3", vendor: "opencodego" });
+  });
+
+  it("returns empty strings when nothing is stored", () => {
+    const context = createMockContext();
+    assert.deepEqual(readVisionProxySelection(context as never), { id: "", vendor: "" });
   });
 });
