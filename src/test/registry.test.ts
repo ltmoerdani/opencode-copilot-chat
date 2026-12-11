@@ -88,6 +88,15 @@ describe("model registry — data-driven transport routing", () => {
     }
   });
 
+  it("routes SubQ Savant to the Responses API on every vendor", () => {
+    for (const modelId of ["subq-savant-1.4-free", "subq-savant-1.4"]) {
+      assert.equal(resolveModelRouting(modelId, goProvider).endpointKind, "responses", modelId);
+      assert.equal(resolveModelRouting(modelId, goProvider).endpointUrl, goProvider.responsesUrl, modelId);
+      assert.equal(resolveModelRouting(modelId, zenProvider).endpointKind, "responses", modelId);
+    }
+    assert.equal(thinkingFamily("subq-savant-1.4-free"), null);
+  });
+
   it("defaults every other known family to chat-completions", () => {
     for (const modelId of ["deepseek-v4-flash", "glm-5.1", "kimi-k2.6", "mimo-v2.5", "qwen3.8-max", "beam-free"]) {
       assert.equal(resolveModelRouting(modelId, goProvider).endpointKind, "chat-completions", modelId);
