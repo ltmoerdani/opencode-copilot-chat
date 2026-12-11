@@ -10,7 +10,6 @@ import {
   SETTING_CACHE_RATE_ALERT_ENABLED,
   SETTING_CACHE_RATE_THRESHOLD,
   SETTING_VISION_PROXY_WHOLE_CONVERSATION,
-  VISION_PROXY_MODEL_ID_KEY,
   VISION_PROXY_PROMPT_KEY,
   secretKeyFor,
 } from "../config";
@@ -23,20 +22,13 @@ import type { CachedModelMetadataSnapshot, ResolvedModelMetadata } from "../mode
 import { resolveResponseApiKey } from "../apiKeyResolution";
 import { convertMessage, normalizeMessages, trimOldImagesFromHistoryInPlace } from "./messages";
 import { historyByteCapForBudget, trimOldMessagesToFitContext } from "./historyTrim";
-import {
-  getConfiguredApiKey,
-  getRequestModelConfiguration,
-  getSettings,
-  isVisionProxyEnabled,
-  modelLimits,
-  resolveRawModelId,
-} from "./settings";
+import { getConfiguredApiKey, getRequestModelConfiguration, getSettings, modelLimits, resolveRawModelId } from "./settings";
 import { createHash } from "node:crypto";
 import { messagesHaveImages } from "../request/builders";
 import { buildOpenCodeRequestHeaders } from "../request/headers";
 import type { ApiMessage, ApiSettings, OpenAiContentPart } from "../request/types";
 import { estimatePromptTokenCount } from "../tokenEstimate";
-import { proxyVision } from "./visionProxy";
+import { proxyVision, readVisionProxySelection } from "./visionProxy";
 import { estimateCost } from "../usage/pricing";
 import { createCacheMonitor, resolveCacheRateThreshold, type CacheRateMonitor } from "../usage/cacheMonitor";
 import { detectBeamToolLoop, detectMuseRepetitionLoop } from "../toolLoopGuard";
@@ -141,7 +133,7 @@ export async function prepareChatRequest(
     );
   }
 
-  const rawModelId = model.rawModelId ?? resolveRawModelId(model.id);
+  const rawModelId = resolveRawModelId(model);
   const convertedMessages = await Promise.all(
     messages.map((message) => convertMessage(message, deps.reasoningContentByToolCallId, rawModelId)),
   );
@@ -204,8 +196,8 @@ export async function prepareChatRequest(
   // the image parts with the text description. Descriptions are cached
   // per image (`imageDescriptionCache`), so already-described images are
   // reused on future turns without calling the vision model again.
-  const visionProxyModelId = isVisionProxyEnabled() ? deps.context.globalState.get<string>(VISION_PROXY_MODEL_ID_KEY, "") || "" : "";
-  if (hasImageInput && !actuallySupportsVision && visionProxyModelId) {
+  const visionSelection = readVisionProxySelection(deps.context);
+  if (hasImageInput && !actuallySupportsVision && visionSelection.id) {
     const visionProxyPrompt = deps.context.globalState.get<string>(VISION_PROXY_PROMPT_KEY, "") || DEFAULT_VISION_PROXY_PROMPT;
     // When `opencodego.visionProxyWholeConversation` is on, describe the whole
     // conversation instead of only the message with a new image, so descriptions
@@ -215,13 +207,15 @@ export async function prepareChatRequest(
       .get<boolean>(SETTING_VISION_PROXY_WHOLE_CONVERSATION, false);
     let imagesHandled = false;
     try {
-      deps.log(`[vision-proxy] Forwarding images to ${visionProxyModelId}${describeWholeConversation ? " (whole conversation)" : ""}`);
+      const qualifiedVisionId = visionSelection.vendor ? `${visionSelection.vendor}:${visionSelection.id}` : visionSelection.id;
+      deps.log(`[vision-proxy] Forwarding images to ${qualifiedVisionId}${describeWholeConversation ? " (whole conversation)" : ""}`);
       const { descriptions, cacheHits, cacheMisses } = await proxyVision(
         messages,
-        visionProxyModelId,
+        visionSelection.id,
         visionProxyPrompt,
         describeWholeConversation,
         token,
+        visionSelection.vendor,
       );
       if (descriptions.size > 0) {
         const fallbackDescription = descriptions.values().next().value ?? "";

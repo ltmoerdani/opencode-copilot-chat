@@ -221,7 +221,7 @@ export class OpenCodeProvider implements vscode.LanguageModelChatProvider<OpenCo
     const hasStoredApiKey = Boolean(await this.context.secrets.get(secretKeyFor(this.baseVendor)));
     const metadataSnapshot = await this.getMetadataSnapshot();
     const lines = models.map((model) => {
-      const rawModelId = resolveRawModelId(model.id);
+      const rawModelId = resolveRawModelId(model);
       const metadata = this.resolveModelMetadata(rawModelId, metadataSnapshot);
       const limits = modelLimits(metadata);
       return [

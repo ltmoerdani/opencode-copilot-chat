@@ -8,7 +8,7 @@ import {
 } from "../config";
 import { resolveModelRouting } from "../core/routing";
 import { lookupModelRegistryEntry } from "../core/registry";
-import { isFreeModel, toEffectiveModelId, type CachedModelMetadataSnapshot, type ResolvedModelMetadata } from "../models/metadata";
+import { isFreeModel, type CachedModelMetadataSnapshot, type ResolvedModelMetadata } from "../models/metadata";
 import { providerModelDisplayName } from "../models/modelNames";
 import { modelPricingFields } from "../models/pricing";
 import { GO_VENDOR, ZEN_VENDOR, type ProviderVendor } from "../providerTypes";
@@ -154,22 +154,10 @@ export async function provideModelChatInformation(
   let firstModelId = "";
   let lastModelId = "";
 
-  const results = models.flatMap((modelId) => {
+  const results = models.map((modelId) => {
     const metadata = deps.resolveModelMetadata(modelId, metadataSnapshot);
     const routing = resolveModelRouting(modelId, deps.definition);
-    const effectiveModelId = toEffectiveModelId(modelId, deps.definition.vendor);
-    // Stable model ID — deliberately NO key fingerprint. VS Code's per-model
-    // configuration (chatLanguageModels.json) is keyed by this ID; keeping it
-    // stable is what makes per-model thinking settings survive restarts and
-    // key-source changes (the old `::<fp>` suffix made them go stale and
-    // reset — see issue #131). Multi-key resolution relies on the BYOK
-    // group's configuration.apiKey; apiKeysByModelId is only a fallback for
-    // the SecretStorage path.
-    const agentHostModelId = `${effectiveModelId}::agent-host`;
     const limits = modelLimits(metadata, settings);
-    deps.apiKeysByModelId.set(modelId, apiKey);
-    deps.apiKeysByModelId.set(effectiveModelId, apiKey);
-    deps.apiKeysByModelId.set(agentHostModelId, apiKey);
 
     const capacityNote = CAPACITY_LIMITED_MODEL_NOTES[modelId];
     const modalityBadges = formatModalityBadges(metadata);
@@ -204,30 +192,22 @@ export async function provideModelChatInformation(
       ...(configurationSchema ? { configurationSchema } : {}),
     };
 
-    if (deps.definition.isAgentVariant) {
-      // Agent-host variant — only returned by agent providers.
-      // targetChatSessionType must match the `type` declared in the
-      // Copilot extension's chatSessions contribution:
-      //   { "type": "copilotcli", "requiresCustomModels": true, ... }
-      const agentHostInfo: OpenCodeModel = {
-        ...sharedFields,
-        id: agentHostModelId,
-        targetChatSessionType: "copilotcli",
-      };
-
-      registeredCount += 1;
-      if (!firstModelId) firstModelId = agentHostInfo.id;
-      lastModelId = agentHostInfo.id;
-      return [agentHostInfo];
-    }
-
-    // General variant — no targetChatSessionType → visible in Chat view
-    const info: OpenCodeModel = { ...sharedFields, id: effectiveModelId };
+    // Keep IDs independent of the key source so per-model configuration
+    // (chatLanguageModels.json, keyed by ID) survives restarts and key-source changes
+    // (the old `::<fp>` suffix made them go stale — see issue #131).
+    const info: OpenCodeModel = deps.definition.isAgentVariant
+      ? {
+          ...sharedFields,
+          id: `${modelId}::agent-host`,
+          targetChatSessionType: "copilotcli",
+        }
+      : { ...sharedFields, id: modelId };
+    deps.apiKeysByModelId.set(info.id, apiKey);
 
     registeredCount += 1;
     if (!firstModelId) firstModelId = info.id;
     lastModelId = info.id;
-    return [info];
+    return info;
   });
 
   // Single summary log line per invocation — includes count + first/last
