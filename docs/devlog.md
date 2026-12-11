@@ -1,6 +1,20 @@
 # 🧠 OPENCODE COPILOT CHAT DEVLOG
 
-**Branch:** `main` | **Updated:** 2026-12-01 Asia/Jakarta | **Current Phase:** `0.8.3` released — two bug-fix PRs: a lone-surrogate guard on the outbound JSON payload (PR #290) and a per-target tool-schema dialect for the Gemini `Schema` proto plus schema-driven `skill`-selector pruning (PR #291). Unit suite 700/700, compile clean, lint 7/7.
+**Branch:** `main` | **Updated:** 2026-12-07 Asia/Jakarta | **Current Phase:** stable bare model IDs for routers (issue #293) — general models register `id: modelId`, agent-host keeps `id: modelId::agent-host`, freshness stays on `version`, requests prefer `rawModelId`. One-time re-select for old sessions and pins. Unit suite 703/703, compile clean, lint 7/7.
+
+---
+
+## ✅ Stable bare model IDs for routers — 2026-12-04
+
+**Scope:** router `model:` pins broke on every `MODEL_METADATA_REVISION` bump because the registered ID was `vendor:model::revision`.
+
+**Fix:** general models register bare `modelId`, agent-host keeps `modelId::agent-host`, freshness stays on `version` (`1.2.0-${revision}-${ctx}-${out}`), requests prefer carried `rawModelId` with legacy ID-string parsing only for cached selections predating `rawModelId`.
+
+**Cost:** one-time re-select of old sessions and pins (same trade-off as issue #131); keeping historical aliases would accumulate one alias, map entry, and test per model per revision.
+
+**Docs:** `docs/issues/132-20261204-issue293-stable-model-id-alias.md`, `CHANGELOG [Unreleased]`, `ARCHITECTURE-MAP.md` §5.2.
+
+**Verification:** `npm run lint` 7-check gate pass, 3 new `resolveRawModelId` cases (703/703).
 
 ---
 

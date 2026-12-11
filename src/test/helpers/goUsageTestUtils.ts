@@ -99,6 +99,7 @@ export function installVscodeMock(): void {
     // getUserAgent() probes the extension's package.json for the version;
     // returning undefined falls back to the default UA string.
     extensions: { getExtension: () => undefined },
+    workspace: { getConfiguration: () => ({ get: (_key, def) => def, inspect: () => undefined }) },
   };
   `,
     "utf-8",

@@ -1,11 +1,25 @@
 import * as vscode from "vscode";
-import { DEFAULT_VISION_PROXY_PROMPT, VISION_PROXY_MODEL_ID_KEY, VISION_PROXY_PROMPT_KEY } from "../config";
+import { DEFAULT_VISION_PROXY_PROMPT, VISION_PROXY_MODEL_ID_KEY, VISION_PROXY_MODEL_VENDOR_KEY, VISION_PROXY_PROMPT_KEY } from "../config";
 import { VISION_CAPABLE_MODELS } from "../models/metadata";
 import { getModelMetadataSnapshot } from "../models/metadataFetcher";
-import { GO_VENDOR, ZEN_VENDOR } from "../providerTypes";
+import { AGENT_GO_VENDOR, AGENT_ZEN_VENDOR, GO_VENDOR, ZEN_VENDOR } from "../providerTypes";
 import { dataPartToBase64 } from "./messages";
-import { resolveRawModelId, resolveVendorFromId } from "./settings";
+import { resolveRawModelId } from "./settings";
 import { imageDescriptionKey, lookupImageDescriptions, storeImageDescriptions } from "../visionProxyCache";
+
+/** Stored vision-proxy selection: bare model ID plus vendor. */
+export interface VisionProxySelection {
+  id: string;
+  vendor: string;
+}
+
+/** Read the persisted vision-proxy selection. Old IDs are not migrated and fail lookup. */
+export function readVisionProxySelection(context: vscode.ExtensionContext): VisionProxySelection {
+  return {
+    id: context.globalState.get<string>(VISION_PROXY_MODEL_ID_KEY, "") || "",
+    vendor: context.globalState.get<string>(VISION_PROXY_MODEL_VENDOR_KEY, "") || "",
+  };
+}
 
 /** Placeholder used when the vision model returns no text for an image. */
 const VISION_DESCRIPTION_UNAVAILABLE = "[Image could not be described by the vision model]";
@@ -91,6 +105,7 @@ export async function proxyVision(
   visionPrompt: string,
   describeWholeConversation: boolean,
   token: vscode.CancellationToken,
+  visionVendor = "",
 ): Promise<VisionProxyResult> {
   const descriptions = new Map<number, string>();
   let cacheHits = 0;
@@ -104,27 +119,29 @@ export async function proxyVision(
     if (visionModel) {
       return visionModel;
     }
-    // Matching strategies:
-    // 1. Exact id match (full internal model id)
-    // 2. Vendor:id partial (e.g. "opencodego:mimo-v2.5")
-    // 3. Name or id substring (e.g. "mimo-v2.5" or "Mimo V2.5")
-    // Filter out agent-host variants — they use a different transport and
-    // don't have vision support. Prefer non-agent models.
-    const nonAgent = (models: readonly vscode.LanguageModelChat[]) => models.filter((m) => !m.id.includes("-agent:"));
 
-    let visionModels = nonAgent(await vscode.lm.selectChatModels({ id: visionModelId }));
+    // Filter out agent-host variants.
+    // Same bare ID can exist on Go and Zen, so filter to the picked vendor.
+    const isAgentHost = (m: vscode.LanguageModelChat) =>
+      m.vendor === AGENT_GO_VENDOR || m.vendor === AGENT_ZEN_VENDOR || m.id.endsWith("::agent-host");
+    const isCandidate = (m: vscode.LanguageModelChat) => !isAgentHost(m) && m.vendor === visionVendor;
+
+    let visionModels = (await vscode.lm.selectChatModels({ id: visionModelId })).filter(isCandidate);
     if (visionModels.length === 0) {
       // Try matching by name substring across all providers
-      const allVisible = nonAgent(await vscode.lm.selectChatModels({}));
-      visionModels = allVisible.filter(
+      const lowered = visionModelId.toLowerCase();
+      visionModels = (await vscode.lm.selectChatModels({})).filter(
         (m) =>
-          m.id.toLowerCase().includes(visionModelId.toLowerCase()) ||
-          m.name.toLowerCase().includes(visionModelId.toLowerCase()) ||
-          m.family.toLowerCase().includes(visionModelId.toLowerCase()),
+          isCandidate(m) &&
+          (m.id.toLowerCase().includes(lowered) || m.name.toLowerCase().includes(lowered) || m.family.toLowerCase().includes(lowered)),
       );
     }
     if (visionModels.length === 0) {
-      throw new Error(`Vision model "${visionModelId}" not found. ` + `Run "OpenCode Go: Configure Vision Proxy" to see available models.`);
+      const qualified = visionVendor ? `${visionVendor}:${visionModelId}` : visionModelId;
+      throw new Error(
+        `Vision model "${qualified}" not found. ` +
+          `Re-select it via "OpenCode Go: Configure Vision Proxy" (stored IDs from before this update are retired).`,
+      );
     }
 
     // All models that matched are candidates. `selectChatModels` returns
@@ -232,7 +249,7 @@ export async function proxyVision(
  * Saves to globalState; toggles the visionProxy boolean accordingly.
  */
 export async function showVisionProxyPicker(context: vscode.ExtensionContext): Promise<void> {
-  const currentModelId = context.globalState.get<string>(VISION_PROXY_MODEL_ID_KEY, "");
+  const { id: currentModelId, vendor: currentVendor } = readVisionProxySelection(context);
   const currentPrompt = context.globalState.get<string>(VISION_PROXY_PROMPT_KEY, "") || DEFAULT_VISION_PROXY_PROMPT;
 
   // --- Build the set of vision-capable model IDs ---
@@ -252,22 +269,26 @@ export async function showVisionProxyPicker(context: vscode.ExtensionContext): P
   }
 
   // --- Build QuickPick items from available models ---
-  const allModels = (await vscode.lm.selectChatModels({})).filter((m) => !m.id.includes("-agent:"));
+  const allModels = (await vscode.lm.selectChatModels({})).filter(
+    (m) => m.vendor !== AGENT_GO_VENDOR && m.vendor !== AGENT_ZEN_VENDOR && !m.id.endsWith("::agent-host"),
+  );
 
   const modelItems = allModels
     .map((m) => {
-      const rawId = resolveRawModelId(m.id);
-      const vendor = resolveVendorFromId(m.id);
+      const rawId = resolveRawModelId(m);
+      const vendor = m.vendor;
       const lookupId = `${vendor}:${rawId}`;
       const fromLookup = visionCapableIds.has(lookupId);
       const fromName = [...visionCapableIds].some((id) => m.id.includes(id.replace(/^(opencodego|opencodezen|copilot):/, "")));
       const supportsVision = fromLookup || fromName;
+      const picked = rawId === currentModelId && vendor === currentVendor;
       return {
         label: m.name,
         description: supportsVision ? "$(eye)" : "",
-        detail: supportsVision ? (m.id === currentModelId ? "currently configured" : "vision-capable") : "",
-        picked: m.id === currentModelId,
-        _id: m.id,
+        detail: supportsVision ? (picked ? `currently configured (${vendor})` : `vision-capable (${vendor})`) : "",
+        picked,
+        _id: rawId,
+        _vendor: vendor,
         _kind: "model" as const,
         _supportsVision: supportsVision,
       };
@@ -282,8 +303,8 @@ export async function showVisionProxyPicker(context: vscode.ExtensionContext): P
   }
 
   modelItems.sort((a, b) => {
-    if (a._id === currentModelId) return -1;
-    if (b._id === currentModelId) return 1;
+    if (a.picked) return -1;
+    if (b.picked) return 1;
     return a.label.localeCompare(b.label);
   });
 
@@ -293,6 +314,7 @@ export async function showVisionProxyPicker(context: vscode.ExtensionContext): P
     detail?: string;
     picked?: boolean;
     _id?: string;
+    _vendor?: string;
     _kind: "none" | "prompt" | "model" | "separator";
     _supportsVision?: boolean;
     kind?: vscode.QuickPickItemKind;
@@ -334,6 +356,7 @@ export async function showVisionProxyPicker(context: vscode.ExtensionContext): P
   // --- "None" ---
   if (picked._kind === "none") {
     await context.globalState.update(VISION_PROXY_MODEL_ID_KEY, "");
+    await context.globalState.update(VISION_PROXY_MODEL_VENDOR_KEY, "");
     vscode.window.showInformationMessage("Vision proxy disabled.");
     return;
   }
@@ -341,5 +364,6 @@ export async function showVisionProxyPicker(context: vscode.ExtensionContext): P
   // --- Model selected ---
   if (!picked._id) return;
   await context.globalState.update(VISION_PROXY_MODEL_ID_KEY, picked._id);
+  await context.globalState.update(VISION_PROXY_MODEL_VENDOR_KEY, picked._vendor ?? "");
   vscode.window.showInformationMessage(`Vision proxy set to: ${picked.label}`);
 }

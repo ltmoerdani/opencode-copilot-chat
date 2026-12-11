@@ -27,7 +27,7 @@ import {
 import { getContextSizeOptionsForModel, type CachedModelMetadataSnapshot, type ResolvedModelMetadata } from "../models/metadata";
 import { buildStableModelCapabilities } from "../models/modelCapabilities";
 import { calculateModelLimits, type ModelLimits } from "../models/modelLimits";
-import { AGENT_GO_VENDOR, AGENT_ZEN_VENDOR, GO_VENDOR, ZEN_VENDOR, resolveBaseVendor, type AllProviderVendor } from "../providerTypes";
+import { ZEN_VENDOR, resolveBaseVendor } from "../providerTypes";
 import type { ApiSettings } from "../request/types";
 import { thinkingProviderFor } from "../thinking";
 import { extensionContext } from "../usage/dashboard";
@@ -282,23 +282,13 @@ export function shouldHideDeprecatedModel(
   return true;
 }
 
-export function resolveRawModelId(modelId: string): string {
-  const [base] = modelId.split("::");
-  const prefixes = [`${GO_VENDOR}:`, `${ZEN_VENDOR}:`, `${AGENT_GO_VENDOR}:`, `${AGENT_ZEN_VENDOR}:`];
-  for (const prefix of prefixes) {
-    if (base.startsWith(prefix)) {
-      return base.slice(prefix.length);
-    }
-  }
-  return base;
-}
-
-/** Best-effort vendor resolution from a model ID. */
-export function resolveVendorFromId(modelId: string): AllProviderVendor {
-  if (modelId.startsWith(`${AGENT_GO_VENDOR}:`)) return AGENT_GO_VENDOR;
-  if (modelId.startsWith(`${AGENT_ZEN_VENDOR}:`)) return AGENT_ZEN_VENDOR;
-  if (modelId.startsWith(`${ZEN_VENDOR}:`)) return ZEN_VENDOR;
-  return GO_VENDOR;
+/**
+ * Resolve the raw model ID from an OpenCodeModel, preferring the carried
+ * `rawModelId`. The ID string is returned as-is; retired IDs fail lookup
+ * so the user re-selects once.
+ */
+export function resolveRawModelId(model: { rawModelId?: string; id: string }): string {
+  return model.rawModelId ?? model.id;
 }
 
 /**

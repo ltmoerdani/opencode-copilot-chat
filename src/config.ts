@@ -414,6 +414,7 @@ export const AGENTS_PICKER_STATE_KEY = "opencode.agentsPickerInAttachContextMenu
 // ─── Vision proxy (issue #74) ────────────────────────────────────────────────
 
 export const VISION_PROXY_MODEL_ID_KEY = "opencodego.visionProxyModelId";
+export const VISION_PROXY_MODEL_VENDOR_KEY = "opencodego.visionProxyModelVendor";
 export const VISION_PROXY_PROMPT_KEY = "opencodego.visionProxyPrompt";
 export const DEFAULT_VISION_PROXY_PROMPT =
   "Describe this image in detail so a text-only model can understand what it shows. " +

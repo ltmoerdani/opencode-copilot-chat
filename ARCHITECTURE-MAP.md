@@ -3,7 +3,7 @@
 # Architecture Map
 
 **Topic:** architecture / provider / streaming / routing / usage / models / thinking
-**Updated:** 2026-11-26
+**Updated:** 2026-12-07
 **Tags:** #architecture #provider #streaming #routing #usage #models #thinking #byok #autocomplete
 **Supersedes:** -
 **Related:** `docs/architecture/01-20260514-open-code-provider-architecture.md` · `docs/architecture/02-20260809-provider-adapter-architecture.md`
@@ -276,7 +276,7 @@ flowchart LR
 1. **Key resolution**: BYOK `options.configuration.apiKey` → (if BYOK group observed, return `[]` to avoid duplicates, issue #106/#131) → `SecretStorage` fallback.
 2. Persist key to SecretStorage (non-agent variants) so agent variants inherit it.
 3. `fetchModels()` — live GET `modelsUrl` with retry/backoff/timeout (issue #78); a 401 logs a key-rejected hint pointing at Manage Provider and is never retried (issue #269) → `filterAvailableModels()` (drops `KNOWN_UNAVAILABLE_MODEL_IDS`, deprecated Zen models cross-checked against gateway response (issue #182), unconditional Zen free-tier gate since #266 — the `freeOnly` setting is deprecated and ignored).
-4. Per model: `resolveModelMetadata()` → `resolveModelRouting()` → `modelLimits()` → `modelCapabilities()` → `modelConfigurationSchema()` (thinking submenu + context-size tier) → build `OpenCodeModel` (general variant or `::agent-host` variant with `targetChatSessionType: "copilotcli"`).
+4. Per model: `resolveModelMetadata()` → `resolveModelRouting()` → `modelLimits()` → `modelCapabilities()` → `modelConfigurationSchema()` (thinking submenu + context-size tier) → build `OpenCodeModel` with bare `id: modelId` for Chat view and `id: modelId::agent-host` with `targetChatSessionType: "copilotcli"` for Agents window (issue #293). Freshness uses `version: 1.2.0-MODEL_METADATA_REVISION-context-maxOutput`, never the ID. Request paths prefer carried `rawModelId` and parse the ID string only for cached selections predating `rawModelId`.
 
 ### 5.3 Chat Request (`provideLanguageModelChatResponse`)
 
@@ -417,9 +417,9 @@ Reuse these before writing new logic (all under `src/` root unless noted):
 
 ## 8. Tests, Tooling & CI
 
-### Unit tests (`src/test/` — 50 files, 700 cases)
+### Unit tests (`src/test/` — 51 files, 703 cases)
 
-Pure/domain modules get co-located tests. **Harness:** Node's built-in `node --test` runner via `scripts/run-unit-tests.ts`, which collects the compiled `out/test/*.test.js` files; tests import from compiled `out/` modules with explicit `.js` extensions (Node16/ESM-style) and use `node:test` + `node:assert/strict`. Tests never need a live model — they cover the deterministic parts (message conversion, chunk parsing, token estimation, routing). Per-file case counts (700 total, measured 2026-12-01 with `npm test`; each file re-run in isolation with `node --test`, sums to 700):
+Pure/domain modules get co-located tests. **Harness:** Node's built-in `node --test` runner via `scripts/run-unit-tests.ts`, which collects the compiled `out/test/*.test.js` files; tests import from compiled `out/` modules with explicit `.js` extensions (Node16/ESM-style) and use `node:test` + `node:assert/strict`. Tests never need a live model — they cover the deterministic parts (message conversion, chunk parsing, token estimation, routing). Per-file case counts (703 total, measured 2026-12-07 with `npm test`; each file re-run in isolation with `node --test`, sums to 703):
 
 | Test file                              | Cases |
 | -------------------------------------- | ----- |
@@ -458,6 +458,7 @@ Pure/domain modules get co-located tests. **Harness:** Node's built-in `node --t
 | `providerEnablement.test.ts`           | 3     |
 | `reasoningHistory.test.ts`             | 12    |
 | `registry.test.ts`                     | 16    |
+| `resolveRawModelId.test.ts`            | 3     |
 | `responsesRequest.test.ts`             | 18    |
 | `retry.test.ts`                        | 42    |
 | `routing.test.ts`                      | 18    |
