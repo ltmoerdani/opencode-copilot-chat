@@ -1,6 +1,22 @@
 # 🧠 OPENCODE COPILOT CHAT DEVLOG
 
-**Branch:** `main` | **Updated:** 2026-12-11 Asia/Jakarta | **Current Phase:** stable bare model IDs for routers (issue #293) plus the SubQ Savant Responses routing fix. Unit suite 708/708, compile clean, lint 7/7.
+**Branch:** `main` | **Updated:** 2026-12-11 Asia/Jakarta | **Current Phase:** issue #292 diagnostics for the host model-fallback that keeps billing OpenCode, plus the stable bare model IDs (#293) and the SubQ Savant Responses routing fix. Unit suite 710/710, compile clean, lint 7/7.
+
+---
+
+## ✅ Issue #292 — OpenCode quota billed while a Copilot model is selected — 2026-12-11
+
+**Scope:** one report (v0.8.3, VS Code 1.149.1): switching a chat to a GitHub Copilot model still consumed OpenCode quota, Copilot credits stayed at 0%. Verdict: **NOVEL** (no #292 trace in `docs/`, CHANGELOG or the local session store) and **not a regression** — `git log 3166952..HEAD -- src/usage` is empty and PR #294 merged eight days after the report.
+
+**Root cause (host-side):** VS Code resolves the session model itself. `workbench.desktop.main.js` `_defaultModel()` falls back to `pool.find(m => !isBYOK) ?? pool[0]`, and `initialize()` applies it with reason `firstAvailable` whenever the remembered/selected model is not resolvable. Because `src/commands/agentsWindow.ts` mirrors the models into agent-host sessions (`chat.agentHost.byokModels.enabled`) and the agent variants claim `targetChatSessionType: "copilotcli"`, the pool holds our BYOK models — logs show `compatibility-check … willReset=true` then `[AgentHost] Dropping foreign model identifier … falling back to default model`. With `chat.byokUtilityModelDefault = "mainAgent"` the core utility tasks follow that model too; those arrive as `requestInitiator="core"` (3,254 such requests in the local logs).
+
+**Ruled out:** `contextWindowHook` (never initialised), vision proxy (opt-in + vendor-filtered), usage tracker (records only this provider's responses), bare-ID collision (merged after the report), "provider classification" in 1.149 (not in the release notes).
+
+**Fix:** `OpenCode: Model Picker Diagnostics` opens with a read-only **model routing** section (`chat.agentHost.byokModels.enabled`, `chat.byokUtilityModelDefault`, `opencodego.agentsWindow`) plus a warning for the billing combination; the agent-host bridge notification explains the `"mainAgent"` consequence. No routing behaviour changes — the fallback is upstream (microsoft/vscode#349375, #343117, #353101).
+
+**Verification:** `npm run lint` 7-check gate pass, **710/710** tests (new `src/test/agentsWindowAdvisory.test.ts`, 2 cases).
+
+**Docs:** `docs/issues/134-20261211-issue292-copilot-model-billing-opencode.md`, CHANGELOG `[Unreleased]`, `ARCHITECTURE-MAP.md` commands row.
 
 ---
 

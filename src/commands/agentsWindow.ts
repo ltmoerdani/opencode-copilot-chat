@@ -5,6 +5,9 @@ import {
   AGENTS_PICKER_STATE_KEY,
   AGENT_HOST_BYOK_ENABLED_SETTING,
   AGENT_HOST_BYOK_MINOR_VERSION,
+  BYOK_UTILITY_MODEL_DEFAULT_SETTING,
+  BYOK_UTILITY_MODEL_MAIN_AGENT,
+  CHAT_CONFIG_SECTION,
   CONFIG_SECTION,
   EXTENSION_ID,
   SETTING_AGENTS_WINDOW,
@@ -29,6 +32,23 @@ import { providerEnabledSetting } from "../providerEnablement";
 function isModernAgentHostVscode(): boolean {
   const [major = 1, minor = 0] = vscode.version.split(".").map(Number);
   return major > 1 || (major === 1 && minor >= AGENT_HOST_BYOK_MINOR_VERSION);
+}
+
+/**
+ * Whether VS Code runs utility tasks on the session/agent model.
+ *
+ * CONTRACT (issue #292): with `chat.byokUtilityModelDefault = "mainAgent"`,
+ * VS Code core (chat titles, summaries, intent detection) reuses the model of
+ * the session instead of the Copilot utility model. Those requests reach this
+ * provider with `requestInitiator = "core"`, so OpenCode quota keeps being
+ * consumed while the user believes the picked GitHub Copilot model is doing
+ * the work. The extension cannot intercept them; it can only explain the
+ * setting when it enables the agent-host BYOK bridge.
+ */
+export function utilityTasksFollowSessionModel(): boolean {
+  return (
+    vscode.workspace.getConfiguration(CHAT_CONFIG_SECTION).get<string>(BYOK_UTILITY_MODEL_DEFAULT_SETTING) === BYOK_UTILITY_MODEL_MAIN_AGENT
+  );
 }
 
 /**
@@ -59,6 +79,13 @@ function isModernAgentHostVscode(): boolean {
  * - Both settings take effect after a window reload (extension host /
  *   agent host restart) — surface an actionable notification the first time
  *   anything was changed.
+ * - Flipping `chat.agentHost.byokModels.enabled` ALSO makes every OpenCode
+ *   model a candidate for agent-host sessions, whose model resolution falls
+ *   back to the first BYOK model when the picked model is unavailable
+ *   (`firstAvailable` — microsoft/vscode#349375, #343117, #353101). When
+ *   `chat.byokUtilityModelDefault` is `"mainAgent"` those fallbacks keep
+ *   billing OpenCode even after the user picks a GitHub Copilot model
+ *   (issue #292), so the notification explains the setting.
  */
 export async function ensureAgentsWindowSupport(context: vscode.ExtensionContext): Promise<void> {
   const opencodeCfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
@@ -67,6 +94,7 @@ export async function ensureAgentsWindowSupport(context: vscode.ExtensionContext
   }
 
   let changed = false;
+  let byokBridgeEnabled = false;
   const extensionCfg = vscode.workspace.getConfiguration("extensions");
   const support = extensionCfg.get<Record<string, boolean>>(SUPPORT_AGENTS_WINDOW_SETTING, {});
   if (!support[EXTENSION_ID]) {
@@ -81,6 +109,7 @@ export async function ensureAgentsWindowSupport(context: vscode.ExtensionContext
       await agentHostCfg.update(AGENT_HOST_BYOK_ENABLED_SETTING, true, vscode.ConfigurationTarget.Global);
       await context.globalState.update(AGENTS_BYOK_BRIDGE_STATE_KEY, true);
       changed = true;
+      byokBridgeEnabled = true;
     }
   }
 
@@ -92,8 +121,12 @@ export async function ensureAgentsWindowSupport(context: vscode.ExtensionContext
   }
 
   if (changed) {
+    const utilityAdvisory =
+      byokBridgeEnabled && utilityTasksFollowSessionModel()
+        ? ' Note: `chat.byokUtilityModelDefault` is `"mainAgent"`, so VS Code also runs utility tasks (titles, summaries) on the agent\'s model. An OpenCode model can keep consuming OpenCode quota even when you pick a GitHub Copilot model in chat (issue #292).'
+        : "";
     const reload = await vscode.window.showInformationMessage(
-      "OpenCode: enabled VS Code's Agents window support so OpenCode Go/Zen models can run in the Agents window. Reload the window for it to take effect.",
+      `OpenCode: enabled VS Code's Agents window support so OpenCode Go/Zen models can run in the Agents window. Reload the window for it to take effect.${utilityAdvisory}`,
       "Reload Now",
     );
     if (reload === "Reload Now") {

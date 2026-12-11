@@ -411,6 +411,19 @@ export const SUPPORT_AGENTS_WINDOW_STATE_KEY = "opencode.supportAgentsWindow.v1"
 export const AGENTS_PICKER_IN_ATTACH_CONTEXT_SETTING = "agentsPickerInAttachContextMenu";
 export const AGENTS_PICKER_STATE_KEY = "opencode.agentsPickerInAttachContextMenu.v1";
 
+// ─── Utility-task model (issue #292) ────────────────────────────────────────
+
+export const CHAT_CONFIG_SECTION = "chat";
+/**
+ * VS Code core setting that decides which model runs utility tasks (chat
+ * titles, summaries, intent detection). `"mainAgent"` makes them follow the
+ * session/agent model, so they keep billing whatever provider that model
+ * belongs to — including a BYOK provider after the user picks a GitHub
+ * Copilot model in chat (issue #292).
+ */
+export const BYOK_UTILITY_MODEL_DEFAULT_SETTING = "byokUtilityModelDefault";
+export const BYOK_UTILITY_MODEL_MAIN_AGENT = "mainAgent";
+
 // ─── Vision proxy (issue #74) ────────────────────────────────────────────────
 
 export const VISION_PROXY_MODEL_ID_KEY = "opencodego.visionProxyModelId";
