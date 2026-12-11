@@ -103,6 +103,23 @@ export const MODEL_REGISTRY: ModelRegistryEntry[] = [
     sdkPackage: "@ai-sdk/openai",
     thinkingFamily: null,
   },
+  // SubQ Savant (subq-*) → OpenAI Responses API. The gateway catalog declares
+  // ONLY a `responses` route for this family (`recommended_api: "responses"`,
+  // `api: { responses: ... }`). Sending chat-completions makes the gateway
+  // transcode the payload into a Responses `input` array upstream, which is
+  // rejected with `[validation_error] input[N].output: must be string; must be
+  // array` (HTTP 400) as soon as the history contains a tool result.
+  //
+  // No dedicated thinking strategy yet (same as grok): the model always
+  // reasons at its own default effort, so `null` keeps the generic
+  // chat-completions picker — which means nothing here — from rendering.
+  {
+    family: "subq",
+    patterns: [/^subq-/i],
+    endpointKind: "responses",
+    sdkPackage: "@ai-sdk/openai",
+    thinkingFamily: null,
+  },
   // Everything else that has a dedicated thinking strategy → chat-completions.
   {
     family: "minimax",

@@ -114,6 +114,10 @@ export const MODELS_WITHOUT_TEMPERATURE = new Set([
   // error is "Unsupported parameter: 'temperature' is not supported".
   "gpt-6-luna",
   "gpt-5.6-luna",
+  // SubQ Savant declares `temperature: false` in both the gateway catalog and
+  // models.dev; a non-default temperature is rejected upstream.
+  "subq-savant-1.4",
+  "subq-savant-1.4-free",
 ]);
 
 /** Models known to accept image input even without live modality metadata. */
