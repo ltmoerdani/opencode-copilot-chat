@@ -1,6 +1,22 @@
 # 🧠 OPENCODE COPILOT CHAT DEVLOG
 
-**Branch:** `main` | **Updated:** 2026-12-11 Asia/Jakarta | **Current Phase:** issue #292 diagnostics for the host model-fallback that keeps billing OpenCode, plus the stable bare model IDs (#293) and the SubQ Savant Responses routing fix. Unit suite 710/710, compile clean, lint 7/7.
+**Branch:** `main` | **Updated:** 2026-12-11 Asia/Jakarta | **Current Phase:** Release `0.8.4` cut — the `[Unreleased]` batch (issue #292 model-fallback diagnostics, stable bare model IDs #293, SubQ Savant Responses routing) is now a dated section. Unit suite 710/710, compile clean, lint 7/7.
+
+---
+
+## ✅ Release 0.8.4 — diagnostics #292 + stable bare model IDs #293 + SubQ Savant routing — 2026-12-11
+
+**Scope:** cut the `[Unreleased]` batch (`package.json` `0.8.3` → `0.8.4`) into a dated CHANGELOG section; patch increment because the only user-visible edge is a one-time model re-select, not a settings/API migration.
+
+**#292 (PR #296, commit `28d5b92`):** `OpenCode: Model Picker Diagnostics` now opens with a read-only _model routing_ section (`chat.agentHost.byokModels.enabled`, `chat.byokUtilityModelDefault`, `opencodego.agentsWindow`) plus a warning for the combination that keeps billing OpenCode when a Copilot model is picked; the agent-host bridge notification explains the `"mainAgent"` consequence. No routing behaviour changes.
+
+**#293 (PR #294, commit `84e6ec9`):** general models register the bare `id: modelId` (agent-host keeps `modelId::agent-host`); freshness stays on `version`, request paths prefer the carried `rawModelId`. One-time cost — old sessions, vision-proxy selections and router pins referencing `vendor:model::revision` need a single re-select (pins drop `::revision`, keep `vendor/`).
+
+**SubQ Savant (PR #295, commit `97c0a86`):** a dedicated `^subq-` registry row routes `subq-savant-1.4-free` to `/v1/responses`, so tool-result history no longer triggers `[validation_error] input[N].output`; `MODELS_WITHOUT_TEMPERATURE` mirrors the model's `temperature: false`.
+
+**Verification:** `npm test` **710/710** (compile clean), `vsce package` produced `opencode-copilot-chat-0.8.4.vsix`, installed locally as `ltmoerdani.opencode-copilot-chat@0.8.4`.
+
+**Docs:** CHANGELOG `[0.8.4]`, this devlog entry, `ARCHITECTURE-MAP.md` (version surface, test census 53 files/710 cases, LoC refresh).
 
 ---
 

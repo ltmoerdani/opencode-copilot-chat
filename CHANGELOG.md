@@ -4,6 +4,8 @@ All notable changes to the **OpenCode Go BYOK Provider** extension are documente
 
 ## [Unreleased]
 
+## [0.8.4] — 2026-12-11
+
 ### Added
 
 - **`[Diagnostics]` Model Picker Diagnostics now explains why OpenCode quota can keep being consumed while a GitHub Copilot model is selected (issue #292).** VS Code resolves the session model itself: when the picked model is unavailable it applies its `firstAvailable` default, which is the first BYOK model in the session's pool (microsoft/vscode#349375, #343117, #353101). Because the extension mirrors its models into agent-host sessions (`chat.agentHost.byokModels.enabled`), an OpenCode model can serve those turns, and with `chat.byokUtilityModelDefault = "mainAgent"` the core utility tasks (titles, summaries) follow it too — those requests arrive with `requestInitiator = "core"`. `OpenCode: Model Picker Diagnostics` now opens with a read-only **model routing** section reporting `chat.agentHost.byokModels.enabled`, `chat.byokUtilityModelDefault` and `opencodego.agentsWindow`, plus a warning for the combination that keeps billing OpenCode. The agent-host BYOK bridge notification also explains the `"mainAgent"` consequence. No routing behaviour changes. Documented in `docs/issues/134-20261211-issue292-copilot-model-billing-opencode.md`.
